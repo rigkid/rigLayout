@@ -1,0 +1,34 @@
+{
+  "name": "rigLayout",
+  "url": "https://github.com/rigkid/rigLayout.git",
+  "ref": "main",
+  "version": "0.1.0",
+  "author": "Rigkid",
+  "license": "MIT Rigkid Contributors",
+  "description": "Paginate rig.story.* onto CPage + CText (Setup bake). Masters, style maps, optional CSV stream.",
+  "dependencies": [
+    {
+      "name": "rigComponent",
+      "url": "https://github.com/rigkid/rigComponent.git",
+      "ref": "main"
+    },
+    {
+      "name": "rigProject",
+      "url": "https://github.com/rigkid/rigProject.git",
+      "ref": "main"
+    },
+    {
+      "name": "rigStoryComponent",
+      "url": "https://github.com/rigkid/rigStoryComponent.git",
+      "ref": "main"
+    },
+    {
+      "name": "rigLayoutComponent",
+      "url": "https://github.com/rigkid/rigLayoutComponent.git",
+      "ref": "main"
+    }
+  ],
+  "include_paths": [
+    "src"
+  ]
+}

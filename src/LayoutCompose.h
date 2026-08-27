@@ -1,0 +1,92 @@
+#pragma once
+
+/**
+ * @file
+ * @brief Bake story text and styles into placed `CText` runs on layout pages.
+ * @details Runs in Setup or on demand, never per frame. A later bake clears what the previous
+ * one marked with `CLayoutBake`.
+ */
+
+#include <entt/entt.hpp>
+#include <string>
+#include <vector>
+
+#include "ecs/PropertyReflection.h"
+
+namespace rigkit {
+
+class MEcs;
+
+namespace layout {
+
+struct ComposeOptions {
+	std::string packetRoot;	  ///< Directory containing the .rig (asset path root)
+	std::string defaultFontPath; ///< Relative or absolute face for body text
+	bool clearPreviousBake = true;
+	bool streamCsvRegistry = false; ///< Second pass â€” full CSV as extra pages
+	int csvRowsPerPage = 40;
+};
+
+/**
+ * @brief Ensure default visual styles exist for common story style names.
+ * @details Creates layout paragraph/character style entities for the house
+ * names (Paragraph, Title, Heading, â€¦, Italic, Bold) and any other story
+ * styles the document brought in. Unmapped incoming styles inherit Paragraph.
+ */
+void ensureDefaultStylesheet(MEcs& ecs, const ComposeOptions& opts);
+
+/**
+ * @brief Bake story flows into placed `CText` (and simple table runs) on pages.
+ * @details Runs in Setup / on demand â€” not every frame. Packet-relative
+ * `CAssetRef` paths resolve against @p opts.packetRoot.
+ * @return Number of text runs placed.
+ */
+int composeDocument(MEcs& ecs, const ComposeOptions& opts);
+
+class TextMeasure;
+
+/**
+ * @brief Stamp master items onto document pages, resolving folio tokens.
+ * @details Safe to call without a story compose (CSV pages). Previous stamps
+ * marked `CLayoutBake` that came from a master are replaced. @p measure
+ * sizes folio alignment when present.
+ */
+int instantiateMasters(MEcs& ecs, TextMeasure* measure = nullptr);
+
+/** @brief Mark bake output entities so a later compose can clear them. */
+struct CLayoutBake {
+	static constexpr bool kNoProperties = true;
+	bool baked = true;
+	float width = 0.f; ///< measured advance in page units (0 = unknown)
+};
+
+/** @brief Page created by overflow â€” destroyed on the next compose. */
+struct CLayoutOverflowPage {
+	static constexpr bool kNoProperties = true;
+	bool overflow = true;
+};
+
+/** @brief Relayout-owned item on a master (header / folio). */
+struct CLayoutMasterItem {
+	static constexpr bool kNoProperties = true;
+	int role = 0; ///< 0 = running header, 1 = folio
+};
+
+/**
+ * @brief Live token on master (or stamped) text â€” fulfillment, not a Contract schema.
+ * @details `{{page}}` / `{{pageCount}}` / `{{title}}` in `CText` also resolve.
+ */
+struct CLayoutTextVariable {
+	int kind = 0;  ///< 0 = page, 1 = page count, 2 = document title
+	int align = 0; ///< 0 left, 1 center, 2 right â€” shifts stamp x
+
+	std::vector<sProp> GetProperties() {
+		static const char* const kKind[] = {"Page", "Page Count", "Title"};
+		static const char* const kAlign[] = {"Left", "Center", "Right"};
+		return {{0, "Kind", EPT_ENUM, &kind, kKind, 3},
+				{1, "Align", EPT_ENUM, &align, kAlign, 3}};
+	}
+};
+
+} // namespace layout
+} // namespace rigkit
