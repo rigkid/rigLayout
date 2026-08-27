@@ -13,6 +13,7 @@
 
 #include <GLFW/glfw3.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <spdlog/spdlog.h>
 
 #include "ecs/PropertyReflection.h"
@@ -111,25 +112,7 @@ void LayoutApp::setup() {
 
 	if (auto* ui = m_engine->getUiManager()) {
 		ui->registerExportAction("PDF…", [this]() { writePdf(); });
-		if (auto* mui = dynamic_cast<rigkit::Mui*>(ui)) {
-			mui->addHostPanel(rigkit::HostPanel::Properties);
-			mui->addHostPanel(rigkit::HostPanel::Log);
-			mui->setDockPassthroughCentral(true);
-			mui->uiPrefs().showStatusBar = true;
-			mui->uiPrefs().rulerUnit = static_cast<int>(rigkit::RulerUnit::In);
-			mui->setRulersVisible(true);
-			mui->setHandles2DVisible(true);
-			mui->setAboutIntro(
-				"folio - rigLayout pack example.\n"
-				"Wheel zoom, middle / Alt / Space-drag pan, Ctrl+0 fit.\n"
-				"Tools: Select V, Move W, Rotate E, Scale R. Left/Right change page.\n"
-				"PDF is written to data/export/folio.pdf.");
-			mui->setGizmoDrawer([this](float x, float y, float w, float h, rigkit::IMui::GizmoOp) {
-				drawSpread(x, y, w, h);
-			});
-			mui->statusBar().setLeft(std::to_string(m_placed) + " runs  " +
-									 std::to_string(pageCount()) + " pages");
-		}
+		wireHostUi();
 	}
 
 	if (m_smoke) {
@@ -270,8 +253,8 @@ void LayoutApp::buildFolio() {
 	blocks.push_back(makePara(
 		"p-body4", para,
 		{{"This paragraph is here so the story leaves the first sheet. Compose clones "
-		  "the page, keeps the flow, and places the next runs on page two. Left and "
-		  "Right, or the bracket keys, turn the preview. The PDF has the same pages."}}));
+		"the page, keeps the flow, and places the next runs on page two. Use the "
+		  "status-bar arrows, Left/Right, or the bracket keys. The PDF has the same pages."}}));
 	blocks.push_back(makePara(
 		"p-body5", para,
 		{{"Hosts can after-touch the placed type. Relayout is one such host. This "
@@ -320,6 +303,81 @@ void LayoutApp::writePdf() {
 		return;
 	}
 	spdlog::info("folio wrote {}", m_pdfPath);
+}
+
+void LayoutApp::wireHostUi() {
+	auto* ui = m_engine ? m_engine->getUiManager() : nullptr;
+	auto* mui = ui ? dynamic_cast<rigkit::Mui*>(ui) : nullptr;
+	if (!mui) {
+		return;
+	}
+
+	mui->setUndoStack(&m_undo);
+	mui->addHostPanel(rigkit::HostPanel::Properties);
+	if (auto* wm = mui->getWindowManager()) {
+		wm->hideWindow("Log");
+	}
+	mui->setDockPassthroughCentral(true);
+	mui->uiPrefs().showStatusBar = true;
+	mui->uiPrefs().rulerUnit = static_cast<int>(rigkit::RulerUnit::In);
+	mui->setRulersVisible(true);
+	mui->setHandles2DVisible(true);
+	mui->setAboutIntro(
+		"folio - rigLayout pack example.\n"
+		"Wheel zoom, middle / Alt / Space-drag pan, Ctrl+0 fit.\n"
+		"Status-bar arrows, Left/Right, or [ ] change page.\n"
+		"Tools: Select V, Move W, Rotate E, Scale R. Edit Undo/Redo is live.\n"
+		"PDF is written to data/export/folio.pdf.");
+	mui->setGizmoDrawer([this](float x, float y, float w, float h, rigkit::IMui::GizmoOp) {
+		if (auto* uiNow = m_engine ? m_engine->getUiManager() : nullptr) {
+			if (auto* muiNow = dynamic_cast<rigkit::Mui*>(uiNow)) {
+				if (auto* wm = muiNow->getWindowManager()) {
+					wm->hideWindow("Log");
+				}
+			}
+		}
+		drawSpread(x, y, w, h);
+	});
+	mui->statusBar().setLeft(std::to_string(m_placed) + " runs");
+	mui->statusBar().setSlot({"page",
+							  {},
+							  176.f,
+							  [this] {
+								  const int n = pageCount();
+								  ImGui::BeginDisabled(m_page <= 0);
+								  if (ImGui::SmallButton("<##folioPagePrev")) {
+									  showPage(m_page - 1);
+								  }
+								  ImGui::EndDisabled();
+								  ImGui::SameLine(0.f, 6.f);
+								  ImGui::Text("Page %d of %d", n > 0 ? m_page + 1 : 0, n);
+								  ImGui::SameLine(0.f, 6.f);
+								  ImGui::BeginDisabled(n <= 0 || m_page + 1 >= n);
+								  if (ImGui::SmallButton(">##folioPageNext")) {
+									  showPage(m_page + 1);
+								  }
+								  ImGui::EndDisabled();
+							  }});
+	mui->setDockLayoutBuilder([mui](ImGuiID dockspaceId) {
+		ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspaceId);
+		if (!node) {
+			return;
+		}
+		const ImGuiViewport* vp = ImGui::GetMainViewport();
+		ImGui::DockBuilderRemoveNode(dockspaceId);
+		ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
+		ImGui::DockBuilderSetNodeSize(dockspaceId, vp->WorkSize);
+
+		ImGuiID right = 0;
+		ImGuiID center = 0;
+		ImGui::DockBuilderSplitNode(dockspaceId, ImGuiDir_Right, 0.26f, &right, &center);
+		ImGui::DockBuilderDockWindow("Properties", right);
+		ImGui::DockBuilderFinish(dockspaceId);
+		if (auto* wm = mui->getWindowManager()) {
+			wm->hideWindow("Log");
+		}
+		mui->setDockLayoutBuilder(nullptr);
+	});
 }
 
 int LayoutApp::pageCount() const {
@@ -517,12 +575,9 @@ void LayoutApp::drawSpread(float holeX, float holeY, float holeW, float holeH) {
 					run.text.c_str());
 	}
 
-	char label[96];
-	std::snprintf(label, sizeof(label),
-				  "Page %d of %d    wheel zoom · middle/Alt/Space pan · Ctrl+0 fit", m_page + 1,
-				  pageCount());
-	const ImVec2 sz = ImGui::CalcTextSize(label);
+	const char* hint = "wheel zoom · middle/Alt/Space pan · Ctrl+0 fit";
+	const ImVec2 sz = ImGui::CalcTextSize(hint);
 	dl->AddText(ImVec2(holeX + strip + (holeW - strip - sz.x) * 0.5f, holeY + holeH - 22.f),
-				IM_COL32(190, 190, 196, 255), label);
+				IM_COL32(190, 190, 196, 255), hint);
 	dl->PopClipRect();
 }
