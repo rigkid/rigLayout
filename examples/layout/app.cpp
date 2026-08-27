@@ -111,7 +111,7 @@ void LayoutApp::setup() {
 	writePdf();
 
 	if (auto* ui = m_engine->getUiManager()) {
-		ui->registerExportAction("PDF…", [this]() { writePdf(); });
+		ui->registerExportAction("PDF...", [this]() { writePdf(); });
 		wireHostUi();
 	}
 

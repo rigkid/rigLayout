@@ -3,7 +3,7 @@
 /**
  * @file
  * @brief Measure text with the same FreeType / HarfBuzz face the PDF path uses.
- * @details Host fulfillment â€” not a RigWorks schema. Falls back to 0.5 em per
+ * @details Host fulfillment - not a RigWorks schema. Falls back to 0.5 em per
  * byte when ImVarFont is not linked.
  */
 

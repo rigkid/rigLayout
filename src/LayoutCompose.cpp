@@ -194,7 +194,7 @@ entt::entity placeText(MEcs& ecs, entt::entity page, float x, float y, const std
 	auto e = ecs.createEntity("bake-text");
 	ecs::CText t;
 	t.text = text;
-	// Page units â€” rigPdf multiplies by unitâ†’pt (same convention as path geometry).
+	// Page units - rigPdf multiplies by unit to pt (same convention as path geometry).
 	dressText(ecs, t, style, fontSizePage, defaultFont, charStyle);
 	CLayoutBake bake;
 	if (measure) {

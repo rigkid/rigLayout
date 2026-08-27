@@ -157,7 +157,7 @@ float TextMeasure::measured(VarFont::Face* face, const ecs::CText& text) {
 	sync(face, text);
 	// CText.fontSize is page units (in/mm). FreeType snaps a sub-pixel em to
 	// 1 px, so a 4 in column wraps every few letters. Measure at a real em
-	// and scale — result stays in the same units as fontSize.
+	// and scale - result stays in the same units as fontSize.
 	constexpr float kRefEm = 64.f;
 	return VarFont::CalcTextWidth(face, kRefEm, text.text.c_str()) *
 		   (text.fontSize / kRefEm);

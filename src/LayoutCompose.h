@@ -23,21 +23,21 @@ struct ComposeOptions {
 	std::string packetRoot;	  ///< Directory containing the .rig (asset path root)
 	std::string defaultFontPath; ///< Relative or absolute face for body text
 	bool clearPreviousBake = true;
-	bool streamCsvRegistry = false; ///< Second pass â€” full CSV as extra pages
+	bool streamCsvRegistry = false; ///< Second pass - full CSV as extra pages
 	int csvRowsPerPage = 40;
 };
 
 /**
  * @brief Ensure default visual styles exist for common story style names.
  * @details Creates layout paragraph/character style entities for the house
- * names (Paragraph, Title, Heading, â€¦, Italic, Bold) and any other story
+ * names (Paragraph, Title, Heading, ..., Italic, Bold) and any other story
  * styles the document brought in. Unmapped incoming styles inherit Paragraph.
  */
 void ensureDefaultStylesheet(MEcs& ecs, const ComposeOptions& opts);
 
 /**
  * @brief Bake story flows into placed `CText` (and simple table runs) on pages.
- * @details Runs in Setup / on demand â€” not every frame. Packet-relative
+ * @details Runs in Setup / on demand - not every frame. Packet-relative
  * `CAssetRef` paths resolve against @p opts.packetRoot.
  * @return Number of text runs placed.
  */
@@ -60,7 +60,7 @@ struct CLayoutBake {
 	float width = 0.f; ///< measured advance in page units (0 = unknown)
 };
 
-/** @brief Page created by overflow â€” destroyed on the next compose. */
+/** @brief Page created by overflow - destroyed on the next compose. */
 struct CLayoutOverflowPage {
 	static constexpr bool kNoProperties = true;
 	bool overflow = true;
@@ -73,12 +73,12 @@ struct CLayoutMasterItem {
 };
 
 /**
- * @brief Live token on master (or stamped) text â€” fulfillment, not a Contract schema.
+ * @brief Live token on master (or stamped) text - fulfillment, not a Contract schema.
  * @details `{{page}}` / `{{pageCount}}` / `{{title}}` in `CText` also resolve.
  */
 struct CLayoutTextVariable {
 	int kind = 0;  ///< 0 = page, 1 = page count, 2 = document title
-	int align = 0; ///< 0 left, 1 center, 2 right â€” shifts stamp x
+	int align = 0; ///< 0 left, 1 center, 2 right - shifts stamp x
 
 	std::vector<sProp> GetProperties() {
 		static const char* const kKind[] = {"Page", "Page Count", "Title"};

@@ -2,7 +2,7 @@
 
 rigLayout pack example. A short trade-paperback story (title, heading, italic/bold runs, table, overflow) is composed onto `CPage` + placed `CText`. The window shows the sheet. `data/export/folio.pdf` is the same bake through **rigPdf**.
 
-Face is bundled `data/fonts/Roboto-Regular.ttf` (SIL OFL — see `data/fonts/OFL.txt`).
+Face is bundled `data/fonts/Roboto-Regular.ttf` (SIL OFL - see `data/fonts/OFL.txt`).
 
 ```bash
 cmake -S . -B build -DRIGKIT_DIR=../../../..
