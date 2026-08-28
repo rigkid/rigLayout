@@ -36,7 +36,7 @@ struct ComposeOptions {
 void ensureDefaultStylesheet(MEcs& ecs, const ComposeOptions& opts);
 
 /**
- * @brief Bake story flows into placed `CText` (and simple table runs) on pages.
+ * @brief Bake story flows into placed `CText` (and simple table / image runs) on pages.
  * @details Runs in Setup / on demand - not every frame. Packet-relative
  * `CAssetRef` paths resolve against @p opts.packetRoot.
  * @return Number of text runs placed.
@@ -58,6 +58,9 @@ struct CLayoutBake {
 	static constexpr bool kNoProperties = true;
 	bool baked = true;
 	float width = 0.f; ///< measured advance in page units (0 = unknown)
+	entt::entity storyBlock{entt::null}; ///< source story paragraph / image / table block
+	int tableColumn = -1;
+	int tableRow = -1;
 };
 
 /** @brief Page created by overflow - destroyed on the next compose. */
@@ -74,16 +77,16 @@ struct CLayoutMasterItem {
 
 /**
  * @brief Live token on master (or stamped) text - fulfillment, not a Contract schema.
- * @details `{{page}}` / `{{pageCount}}` / `{{title}}` in `CText` also resolve.
+ * @details `{{page}}` / `{{pageCount}}` / `{{title}}` / `{{section}}` in `CText` also resolve.
  */
 struct CLayoutTextVariable {
-	int kind = 0;  ///< 0 = page, 1 = page count, 2 = document title
+	int kind = 0;  ///< 0 = page, 1 = page count, 2 = document title, 3 = section
 	int align = 0; ///< 0 left, 1 center, 2 right - shifts stamp x
 
 	std::vector<sProp> GetProperties() {
-		static const char* const kKind[] = {"Page", "Page Count", "Title"};
+		static const char* const kKind[] = {"Page", "Page Count", "Title", "Section"};
 		static const char* const kAlign[] = {"Left", "Center", "Right"};
-		return {{0, "Kind", EPT_ENUM, &kind, kKind, 3},
+		return {{0, "Kind", EPT_ENUM, &kind, kKind, 4},
 				{1, "Align", EPT_ENUM, &align, kAlign, 3}};
 	}
 };
