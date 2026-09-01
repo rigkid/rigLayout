@@ -69,7 +69,7 @@ struct CLayoutOverflowPage {
 	bool overflow = true;
 };
 
-/** @brief Relayout-owned item on a master (header / folio). */
+/** @brief Host-owned item on a master (header / folio). */
 struct CLayoutMasterItem {
 	static constexpr bool kNoProperties = true;
 	int role = 0; ///< 0 = running header, 1 = folio

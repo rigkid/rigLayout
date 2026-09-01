@@ -10,6 +10,8 @@ add_library(${PACK_NAME} STATIC
 	src/LayoutCompose.h
 	src/LayoutMeasure.cpp
 	src/LayoutMeasure.h
+	src/LayoutOps.cpp
+	src/LayoutOps.h
 )
 target_link_libraries(${PACK_NAME} PUBLIC rigkit)
 if(TARGET imvarfont_core)

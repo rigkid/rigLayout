@@ -125,6 +125,7 @@ void applyParagraphVisual(ecs::CLayoutParagraphStyle& out, const ecs::CLayoutPar
 	out.letterSpacingMax = s.letterSpacingMax;
 	out.lastLineAlignment = s.lastLineAlignment;
 	out.alignToBaselineGrid = s.alignToBaselineGrid;
+	out.baselineGridFirstLineOnly = s.baselineGridFirstLineOnly;
 	out.paint = s.paint;
 	out.rgba = s.rgba;
 }
@@ -329,6 +330,9 @@ entt::entity placeSwatch(MEcs& ecs, entt::entity page, float x, float y, float w
 	ecs.addComponent(e, rect);
 	ecs::CDrawStyle style;
 	style.setFillColor(rgba.r, rgba.g, rgba.b, rgba.a);
+	// Fill only — default strokeWidth is 1 page unit (1in / 1mm), which PDF
+	// emits as a massive rule around every cell chip.
+	style.hasStroke = false;
 	ecs.addComponent(e, style);
 	ecs::CTransform xf;
 	xf.position = {x, y, 0.f};
@@ -963,7 +967,9 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 			space = std::clamp(space, minSpace, maxSpace);
 			extraGap = space - spaceW;
 		}
-		snapCursorToBaseline(ctx, vis);
+		if (!vis.baselineGridFirstLineOnly || firstLine) {
+			snapCursorToBaseline(ctx, vis);
+		}
 		auto glueSpace = [](const std::string& next) {
 			if (next.empty()) {
 				return false;
