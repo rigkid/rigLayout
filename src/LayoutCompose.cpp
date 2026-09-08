@@ -124,6 +124,8 @@ void applyParagraphVisual(ecs::CLayoutParagraphStyle& out, const ecs::CLayoutPar
 	out.letterSpacingMin = s.letterSpacingMin;
 	out.letterSpacingMax = s.letterSpacingMax;
 	out.lastLineAlignment = s.lastLineAlignment;
+	out.keepFirstLines = s.keepFirstLines;
+	out.keepLastLines = s.keepLastLines;
 	out.alignToBaselineGrid = s.alignToBaselineGrid;
 	out.baselineGridFirstLineOnly = s.baselineGridFirstLineOnly;
 	out.paint = s.paint;
@@ -310,6 +312,14 @@ entt::entity placeText(MEcs& ecs, entt::entity page, float x, float y, const std
 	ecs.addComponent(e, t);
 	ecs::CTransform xf;
 	xf.position = {x, y, 0.f};
+	// Baseline shift rides the character style: positive raises the run.
+	// Scale pt shift into page units via the paragraph's pt size.
+	if (charStyle != entt::null && style.fontSize > 0.f) {
+		const auto ch = resolveCharacterVisual(ecs, charStyle);
+		if (ch.baselineShift != 0.f) {
+			xf.position.y -= fontSizePage * (ch.baselineShift / style.fontSize);
+		}
+	}
 	ecs.addComponent(e, xf);
 	ecs::CRelationship rel;
 	rel.parent = page;
@@ -901,12 +911,50 @@ float measurePiece(MEcs& ecs, TextMeasure* measure, const ecs::CLayoutParagraphS
 void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 				 const std::vector<ecs::StoryRun>& runs, const std::string& prefix,
 				 ecs::CLayoutParagraphStyle vis, float sizeLocal, float leadLocal,
-				 float indentLocal, entt::entity defaultFont, int& placed,
+				 float indentLocal, 				 entt::entity defaultFont, int& placed,
 				 entt::entity storyBlock = entt::null) {
-	std::vector<StyledWord> words;
-	auto pushWord = [&](std::string w, entt::entity style) {
-		if (!w.empty()) {
-			words.push_back({std::move(w), style, false});
+	// Atoms are break opportunities: a word is one atom; soft hyphens
+	// (U+00AD) split a word into atoms that may break with a visible '-'.
+	struct Atom {
+		std::string text;
+		entt::entity style{entt::null};
+		float width = 0.f;
+		bool spaceAfter = false; ///< inter-word gap follows this atom
+		bool breakAfter = false; ///< the line may break after this atom
+		bool hyphenAtBreak = false; ///< breaking here appends '-'
+		float hyphenW = 0.f;
+		bool newline = false; ///< hard line break marker
+	};
+	std::vector<Atom> atoms;
+	auto pushWord = [&](const std::string& w, entt::entity style) {
+		if (w.empty()) {
+			return;
+		}
+		std::vector<std::string> frags;
+		std::string cur;
+		for (size_t i = 0; i < w.size(); ++i) {
+			if (static_cast<unsigned char>(w[i]) == 0xC2 && i + 1 < w.size() &&
+				static_cast<unsigned char>(w[i + 1]) == 0xAD) {
+				frags.push_back(cur);
+				cur.clear();
+				++i;
+				continue;
+			}
+			cur.push_back(w[i]);
+		}
+		frags.push_back(cur);
+		for (size_t i = 0; i < frags.size(); ++i) {
+			if (frags[i].empty()) {
+				continue;
+			}
+			Atom a;
+			a.text = frags[i];
+			a.style = style;
+			const bool last = (i + 1 == frags.size());
+			a.spaceAfter = last;
+			a.breakAfter = true;
+			a.hyphenAtBreak = !last;
+			atoms.push_back(std::move(a));
 		}
 	};
 	if (!prefix.empty()) {
@@ -918,7 +966,9 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 			if (c == '\n') {
 				pushWord(cur, run.style);
 				cur.clear();
-				words.push_back({"", run.style, true});
+				Atom nl;
+				nl.newline = true;
+				atoms.push_back(nl);
 			} else if (std::isspace(static_cast<unsigned char>(c))) {
 				pushWord(cur, run.style);
 				cur.clear();
@@ -927,6 +977,53 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 			}
 		}
 		pushWord(cur, run.style);
+	}
+	for (auto& a : atoms) {
+		if (a.newline) {
+			continue;
+		}
+		a.width = measurePiece(ecs, measure, vis, sizeLocal, defaultFont, a.style, a.text);
+		if (a.hyphenAtBreak) {
+			a.hyphenW = measurePiece(ecs, measure, vis, sizeLocal, defaultFont, a.style, "-");
+		}
+	}
+	// Words wider than the column split at character fits (no hyphen glyph),
+	// measured against the entry region - same policy as the old greedy path.
+	{
+		const float availBody0 =
+			std::max(ctx.contentW - vis.leftIndent - vis.rightIndent, 0.001f);
+		for (size_t i = 0; i < atoms.size(); ++i) {
+			if (atoms[i].newline || atoms[i].width <= availBody0) {
+				continue;
+			}
+			ecs::CText probe;
+			probe.text = atoms[i].text;
+			dressText(ecs, probe, vis, sizeLocal, defaultFont, atoms[i].style);
+			const auto parts = measure ? measure->wrapPlain(ecs, probe, availBody0)
+									   : std::vector<std::string>{atoms[i].text};
+			if (parts.size() <= 1) {
+				continue;
+			}
+			const Atom src = atoms[i];
+			std::vector<Atom> repl;
+			for (size_t p = 0; p < parts.size(); ++p) {
+				Atom n;
+				n.text = parts[p];
+				n.style = src.style;
+				n.width =
+					measurePiece(ecs, measure, vis, sizeLocal, defaultFont, src.style, n.text);
+				const bool last = (p + 1 == parts.size());
+				n.spaceAfter = last ? src.spaceAfter : false;
+				n.breakAfter = true;
+				n.hyphenAtBreak = last ? src.hyphenAtBreak : false;
+				n.hyphenW = src.hyphenW;
+				repl.push_back(std::move(n));
+			}
+			atoms.erase(atoms.begin() + static_cast<std::ptrdiff_t>(i));
+			atoms.insert(atoms.begin() + static_cast<std::ptrdiff_t>(i), repl.begin(),
+						 repl.end());
+			i += repl.size() - 1;
+		}
 	}
 
 	struct LineItem {
@@ -1038,52 +1135,215 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 		firstLine = false;
 	};
 
-	auto appendWord = [&](const StyledWord& w) {
-		const float indent =
-			((firstLine && line.empty()) ? indentLocal : 0.f) + vis.leftIndent;
-		const float avail = std::max(ctx.contentW - indent - vis.rightIndent, 0.001f);
-		float wordW = measurePiece(ecs, measure, vis, sizeLocal, defaultFont, w.style, w.text);
-		if (!line.empty() && lineWidth() + spaceW + wordW > avail) {
-			flushLine(false);
+	// Paragraph-optimal line breaking (Knuth-Plass total-fit): pick the break
+	// set with the least accumulated demerits instead of first-fit per line.
+	struct Chosen {
+		size_t end = 0; ///< one past the line's last atom
+		bool hyphen = false;
+	};
+	const bool justifyBody = (vis.alignment == 3);
+	const float desiredSp = spaceW * (vis.wordSpacingDesired / 100.f);
+	const float minSp = spaceW * (vis.wordSpacingMin / 100.f);
+	const float maxSp = spaceW * (vis.wordSpacingMax / 100.f);
+	const float stretchPer =
+		justifyBody ? std::max(maxSp - desiredSp, spaceW * 0.05f) : spaceW;
+	const float shrinkPer = justifyBody ? std::max(desiredSp - minSp, 0.f) : 0.f;
+
+	auto kpBreak = [&](size_t begin, size_t end, float availFirst, float availBody,
+					   bool paraStart) {
+		std::vector<Chosen> result;
+		const size_t n = end - begin;
+		if (n == 0) {
+			return result;
 		}
-		if (line.empty() && wordW > avail) {
-			ecs::CText probe;
-			probe.text = w.text;
-			dressText(ecs, probe, vis, sizeLocal, defaultFont, w.style);
-			const auto parts =
-				measure ? measure->wrapPlain(ecs, probe, avail)
-						: std::vector<std::string>{w.text};
-			for (size_t i = 0; i < parts.size(); ++i) {
-				LineItem item;
-				item.text = parts[i];
-				item.style = w.style;
-				item.width = measurePiece(ecs, measure, vis, sizeLocal, defaultFont, w.style,
-										  item.text);
-				line.push_back(item);
-				if (i + 1 < parts.size()) {
-					flushLine(false);
+		constexpr float kInf = 1e30f;
+		struct Node {
+			float dem = kInf;
+			int prev = -1;
+			bool hyphen = false;
+		};
+		std::vector<Node> nodes(n + 1);
+		nodes[0].dem = 0.f;
+		for (size_t i = 0; i < n; ++i) {
+			if (nodes[i].dem >= kInf) {
+				continue;
+			}
+			const float avail = (i == 0 && paraStart) ? availFirst : availBody;
+			float w = 0.f;
+			int gaps = 0;
+			bool relaxed = false;
+			for (size_t j = i; j < n; ++j) {
+				const auto& a = atoms[begin + j];
+				if (j > i && atoms[begin + j - 1].spaceAfter) {
+					w += desiredSp;
+					++gaps;
+				}
+				w += a.width;
+				const bool lastL = (j + 1 == n);
+				if (!a.breakAfter && !lastL) {
+					continue;
+				}
+				const bool hyph = a.hyphenAtBreak && !lastL;
+				const float lineW = w + (hyph ? a.hyphenW : 0.f);
+				const float stretch = spaceW * 0.5f + stretchPer * static_cast<float>(gaps);
+				const float shrink = shrinkPer * static_cast<float>(gaps);
+				const float diff = avail - lineW;
+				const bool overfull = diff < -shrink;
+				if (overfull && relaxed) {
+					break; // longer lines only get worse
+				}
+				float badness;
+				if (overfull) {
+					badness = 5000.f - diff; // emergency: keep composing
+				} else if (lastL && !(justifyBody && vis.lastLineAlignment == 3)) {
+					badness = 0.f; // ragged last line is free
+				} else {
+					const float r = (diff >= 0.f) ? diff / stretch
+												  : diff / std::max(shrink, 0.001f);
+					const float ar = std::min(std::fabs(r), 4.f);
+					badness = 100.f * ar * ar * ar;
+				}
+				float dem = (10.f + badness) * (10.f + badness);
+				if (hyph) {
+					dem += 4900.f;
+					if (nodes[i].hyphen) {
+						dem += 3000.f; // consecutive hyphenated lines
+					}
+				}
+				if (nodes[i].dem + dem < nodes[j + 1].dem) {
+					nodes[j + 1].dem = nodes[i].dem + dem;
+					nodes[j + 1].prev = static_cast<int>(i);
+					nodes[j + 1].hyphen = hyph;
+				}
+				relaxed = true;
+				if (overfull) {
+					break;
 				}
 			}
-			return;
 		}
-		LineItem item;
-		item.text = w.text;
-		item.style = w.style;
-		item.width = wordW;
-		line.push_back(item);
+		std::vector<Chosen> rev;
+		int cur = static_cast<int>(n);
+		int guard = 0;
+		while (cur > 0 && guard++ < static_cast<int>(n) + 2) {
+			rev.push_back(
+				{begin + static_cast<size_t>(cur), nodes[static_cast<size_t>(cur)].hyphen});
+			cur = nodes[static_cast<size_t>(cur)].prev;
+		}
+		result.assign(rev.rbegin(), rev.rend());
+		return result;
 	};
 
-	for (const auto& w : words) {
-		if (w.newline) {
-			flushLine(false);
-			if (line.empty()) {
-				ctx.cursorY += leadLocal * 0.5f;
+	auto emitLine = [&](size_t ls, size_t le, bool hyph, bool lastOfPara) {
+		line.clear();
+		LineItem item;
+		bool open = false;
+		for (size_t k = ls; k < le; ++k) {
+			const auto& a = atoms[k];
+			if (!open) {
+				item.text = a.text;
+				item.style = a.style;
+				item.width = a.width;
+				open = true;
+			} else {
+				item.text += a.text;
+				item.width += a.width;
+			}
+			const bool lineEnd = (k + 1 == le);
+			if (a.spaceAfter || lineEnd) {
+				if (lineEnd && hyph) {
+					item.text += '-';
+					item.width += a.hyphenW;
+				}
+				line.push_back(item);
+				item = LineItem{};
+				open = false;
+			}
+		}
+		flushLine(lastOfPara);
+	};
+
+	// Hard-break segments; per region: break, keep-check, place.
+	std::vector<std::pair<size_t, size_t>> segments;
+	{
+		size_t s = 0;
+		for (size_t i = 0; i <= atoms.size(); ++i) {
+			if (i == atoms.size() || atoms[i].newline) {
+				segments.push_back({s, i});
+				s = i + 1;
+			}
+		}
+	}
+	const int keepFirst = std::max(0, vis.keepFirstLines);
+	const int keepLast = std::max(0, vis.keepLastLines);
+	for (size_t si = 0; si < segments.size(); ++si) {
+		size_t pos = segments[si].first;
+		const size_t segEnd = segments[si].second;
+		if (pos >= segEnd) {
+			if (segments.size() > 1) {
+				ctx.cursorY += leadLocal * 0.5f; // blank forced line
 			}
 			continue;
 		}
-		appendWord(w);
+		int guard = 0;
+		while (pos < segEnd && guard++ < 200) {
+			const bool paraStart = firstLine;
+			const float indent = (paraStart ? indentLocal : 0.f) + vis.leftIndent;
+			const float availFirst =
+				std::max(ctx.contentW - indent - vis.rightIndent, 0.001f);
+			const float availBody =
+				std::max(ctx.contentW - vis.leftIndent - vis.rightIndent, 0.001f);
+			const auto lines = kpBreak(pos, segEnd, availFirst, availBody, paraStart);
+			if (lines.empty()) {
+				break;
+			}
+			const int total = static_cast<int>(lines.size());
+			int fitNow = static_cast<int>(std::floor(
+				(ctx.contentBottom - ctx.cursorY) / std::max(leadLocal, 0.0001f) + 1e-4f));
+			fitNow = std::max(fitNow, 0);
+			int emitN = total;
+			bool splitHere = false;
+			if (fitNow < total) {
+				// Keeps: enough lines on both sides of the break, else move on.
+				if (fitNow < std::min(keepFirst, total) && ctx.overflows < 500) {
+					const auto beforePage = ctx.page;
+					const float beforeY = ctx.cursorY;
+					ctx.overflow();
+					if (ctx.page == beforePage && ctx.cursorY == beforeY) {
+						break; // overset - nothing more fits anywhere
+					}
+					continue;
+				}
+				emitN = fitNow;
+				const int carried = total - emitN;
+				if (keepLast > 0 && carried > 0 && carried < keepLast) {
+					emitN = std::max(total - keepLast, std::min(keepFirst, total));
+				}
+				if (emitN <= 0) {
+					const auto beforePage = ctx.page;
+					const float beforeY = ctx.cursorY;
+					ctx.overflow();
+					if (ctx.page == beforePage && ctx.cursorY == beforeY) {
+						break;
+					}
+					continue;
+				}
+				splitHere = true;
+			}
+			const float planW = ctx.contentW;
+			for (int li = 0; li < emitN; ++li) {
+				const size_t le = lines[static_cast<size_t>(li)].end;
+				const bool lastOfPara = (si + 1 == segments.size()) && (le == segEnd);
+				emitLine(pos, le, lines[static_cast<size_t>(li)].hyphen, lastOfPara);
+				pos = le;
+				if (ctx.contentW != planW) {
+					break; // region changed under us - re-break the rest
+				}
+			}
+			if (splitHere && pos < segEnd && ctx.contentW == planW) {
+				ctx.overflow(); // widow keep: push the tail to the next region
+			}
+		}
 	}
-	flushLine(true);
 }
 
 /** @brief Count wrapped lines for a paragraph without placing text. */
@@ -1637,8 +1897,13 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 				}
 
 				const float topEps = unit == "mm" ? 0.5f : 0.02f;
-				const bool atTop = ctx.cursorY <= ctx.spec.marginTop + topEps;
-				if (para.breakType == 2 && !atTop) {
+				const float regionTop =
+					ctx.usingFrames ? (ctx.frameY + ctx.insetT) : ctx.spec.marginTop;
+				const bool atTop = ctx.cursorY <= regionTop + topEps;
+				if (para.breakType == 1 && !atTop) {
+					// Column break - next column, frame, or page.
+					ctx.overflow();
+				} else if (para.breakType == 2 && !atTop) {
 					// Hard page break.
 					ctx.overflow();
 				} else if (para.breakType == 3 && !atTop) {
