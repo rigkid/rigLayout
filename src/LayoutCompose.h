@@ -20,10 +20,13 @@ class MEcs;
 namespace layout {
 
 struct ComposeOptions {
-	std::string packetRoot;	  ///< Directory containing the .rig (asset path root)
-	std::string defaultFontPath; ///< Relative or absolute face for body text
-	std::string hyphenationDic; ///< Liang pattern file (libhyphen .dic). Empty = try
-								///< data/hyph/hyph_en_US.dic next to the app.
+	std::string packetRoot;			///< Directory containing the .rig (asset path root)
+	std::string defaultFontPath;	///< Relative or absolute face for body text
+	std::string boldFontPath;		///< Face used when a character style sets bold
+	std::string italicFontPath;		///< Face used when a character style sets italic
+	std::string boldItalicFontPath; ///< Face used when a character style sets both
+	std::string hyphenationDic;		///< Liang pattern file (libhyphen .dic). Empty = try
+									///< data/hyph/hyph_en_US.dic next to the app.
 	bool clearPreviousBake = true;
 	bool streamCsvRegistry = false; ///< Second pass - full CSV as extra pages
 	int csvRowsPerPage = 40;
@@ -59,7 +62,7 @@ int instantiateMasters(MEcs& ecs, TextMeasure* measure = nullptr);
 struct CLayoutBake {
 	static constexpr bool kNoProperties = true;
 	bool baked = true;
-	float width = 0.f; ///< measured advance in page units (0 = unknown)
+	float width = 0.f;					 ///< measured advance in page units (0 = unknown)
 	entt::entity storyBlock{entt::null}; ///< source story paragraph / image / table block
 	int tableColumn = -1;
 	int tableRow = -1;
@@ -88,8 +91,7 @@ struct CLayoutTextVariable {
 	std::vector<sProp> GetProperties() {
 		static const char* const kKind[] = {"Page", "Page Count", "Title", "Section"};
 		static const char* const kAlign[] = {"Left", "Center", "Right"};
-		return {{0, "Kind", EPT_ENUM, &kind, kKind, 4},
-				{1, "Align", EPT_ENUM, &align, kAlign, 3}};
+		return {{0, "Kind", EPT_ENUM, &kind, kKind, 4}, {1, "Align", EPT_ENUM, &align, kAlign, 3}};
 	}
 };
 
