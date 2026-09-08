@@ -692,6 +692,22 @@ struct PlaceCtx {
 		bindPageBox();
 	}
 
+	// Chains can thread frames across pages. Track the active frame's page so
+	// baked items parent to the sheet they sit on - not the flow's start page.
+	void rebindPageFrom(entt::entity frame) {
+		if (frame == entt::null || !ecs->registry().valid(frame) ||
+			!ecs->hasComponent<ecs::CRelationship>(frame)) {
+			return;
+		}
+		const auto parent = ecs->getComponent<ecs::CRelationship>(frame).parent;
+		if (parent == entt::null || parent == page || !ecs->hasComponent<ecs::CPage>(parent) ||
+			isMasterPage(*ecs, parent)) {
+			return;
+		}
+		page = parent;
+		spec = ecs->getComponent<ecs::CPage>(parent);
+	}
+
 	void bindColumn() {
 		const float innerW = std::max(0.f, frameW - insetL - insetR);
 		const float gutters = columnGutter * static_cast<float>(std::max(0, columnCount - 1));
@@ -757,6 +773,7 @@ struct PlaceCtx {
 			return false;
 		}
 		frameIndex = 0;
+		rebindPageFrom(chainFrames.front());
 		return applyFrame(chainFrames.front());
 	}
 
@@ -801,6 +818,7 @@ struct PlaceCtx {
 			}
 			if (frameIndex + 1 < static_cast<int>(chainFrames.size())) {
 				++frameIndex;
+				rebindPageFrom(chainFrames[static_cast<size_t>(frameIndex)]);
 				applyFrame(chainFrames[static_cast<size_t>(frameIndex)]);
 				return;
 			}
@@ -1508,6 +1526,14 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 		entt::entity flow{entt::null};
 	};
 	std::vector<PageFlow> jobs;
+	auto hasJob = [&](entt::entity flow) {
+		for (const auto& j : jobs) {
+			if (j.flow == flow) {
+				return true;
+			}
+		}
+		return false;
+	};
 	for (auto flow : ecs.view<ecs::CStoryFlow, ecs::CRelationship>()) {
 		const auto& rel = ecs.getComponent<ecs::CRelationship>(flow);
 		if (rel.parent == entt::null || !ecs.hasComponent<ecs::CPage>(rel.parent) ||
@@ -1516,7 +1542,53 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 		}
 		jobs.push_back({rel.parent, flow});
 	}
-	std::sort(jobs.begin(), jobs.end(), [&](const PageFlow& a, const PageFlow& b) {
+	// A chained flow needs no page parent - it starts on the page of the
+	// first chain frame that sits on a document page.
+	for (auto e : ecs.view<ecs::CLayoutFrameChain>()) {
+		const auto& chain = ecs.getComponent<ecs::CLayoutFrameChain>(e);
+		if (chain.story == entt::null || !ecs.registry().valid(chain.story) ||
+			!ecs.hasComponent<ecs::CStoryFlow>(chain.story) || hasJob(chain.story)) {
+			continue;
+		}
+		for (auto f : chain.frames) {
+			if (f == entt::null || !ecs.registry().valid(f) ||
+				!ecs.hasComponent<ecs::CRelationship>(f)) {
+				continue;
+			}
+			const auto parent = ecs.getComponent<ecs::CRelationship>(f).parent;
+			if (parent != entt::null && ecs.hasComponent<ecs::CPage>(parent) &&
+				!isMasterPage(ecs, parent)) {
+				jobs.push_back({parent, chain.story});
+				break;
+			}
+		}
+	}
+	// Chapter order: an optional CStoryBook lists flows in reading order.
+	// Booked flows compose first, in book order; the rest by start-page index.
+	auto bookIndex = [&](entt::entity flow) -> int {
+		for (auto e : ecs.view<ecs::CStoryBook>()) {
+			const auto& flows = ecs.getComponent<ecs::CStoryBook>(e).flows;
+			for (size_t i = 0; i < flows.size(); ++i) {
+				if (flows[i] == flow) {
+					return static_cast<int>(i);
+				}
+			}
+			break;
+		}
+		return -1;
+	};
+	std::stable_sort(jobs.begin(), jobs.end(), [&](const PageFlow& a, const PageFlow& b) {
+		const int ba = bookIndex(a.flow);
+		const int bb = bookIndex(b.flow);
+		if (ba >= 0 || bb >= 0) {
+			if (ba < 0) {
+				return false;
+			}
+			if (bb < 0) {
+				return true;
+			}
+			return ba < bb;
+		}
 		return ecs.getComponent<ecs::CPage>(a.page).index <
 			   ecs.getComponent<ecs::CPage>(b.page).index;
 	});
