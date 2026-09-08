@@ -3,7 +3,7 @@
 Compose engine: maps semantic `rig.story.*` through visual `rig.layout.*` styles onto
 `CPage` + placed `CText`. Bake runs in Setup / on demand - not every frame.
 
-PDF emit stays in **rigPdf** (leaf). Relayout is a host; this pack is the bake.
+PDF emit stays in **rigPdf** (leaf). [Relay](https://github.com/GitBruno/relayout) is a host; this pack is the bake.
 
 ## Example
 

@@ -201,7 +201,7 @@ void LayoutApp::buildFolio() {
 		 {"CText", bold},
 		 {" on "},
 		 {"CPage", bold},
-		 {". Relayout is a host. The pack is the bake."}}));
+		 {". Relay is a host. The pack is the bake."}}));
 	blocks.push_back(makePara(
 		"p-measure", heading, {{"Measure, then place"}}));
 	blocks.push_back(makePara(
@@ -257,7 +257,7 @@ void LayoutApp::buildFolio() {
 		  "status-bar arrows, Left/Right, or the bracket keys. The PDF has the same pages."}}));
 	blocks.push_back(makePara(
 		"p-body5", para,
-		{{"Hosts can after-touch the placed type. Relayout is one such host. This "
+		{{"Hosts can after-touch the placed type. Relay is one such host. This "
 		  "example only shows the bake: semantic story in, measured runs out, PDF as "
 		  "the leaf. Nothing here invents a new document schema."}}));
 	blocks.push_back(makePara(

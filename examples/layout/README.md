@@ -13,4 +13,4 @@ cmake --build build --target layout
 
 Left / Right or `[` `]` turn pages. Wheel zoom, middle / Alt / Space-drag pan, Ctrl+0 fit. Tools: Select (V), Move (W), Rotate (E), Scale (R). F2 rulers track the page unit. `--smoke-layout` writes the PDF and exits (CI).
 
-This is the pack demo. Relayout is a host that uses the same compose.
+This is the pack demo. [Relay](https://github.com/GitBruno/relayout) is a host that uses the same compose.
