@@ -2108,9 +2108,11 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 						byRow[static_cast<size_t>(cell.row)].push_back(&cell);
 					}
 				}
+				// Cell type comes from the document's table style (data, not code);
+				// the POD defaults cover documents that say nothing.
 				ecs::CLayoutParagraphStyle cellStyle;
-				cellStyle.fontSize = 8.75f;
-				cellStyle.leading = 13.f;
+				cellStyle.fontSize = tableStyle.cellSize > 0.f ? tableStyle.cellSize : 8.75f;
+				cellStyle.leading = tableStyle.cellLeading > 0.f ? tableStyle.cellLeading : 13.f;
 				cellStyle.spaceBefore = 0.f;
 				cellStyle.spaceAfter = 0.f;
 				cellStyle.rgba = {0.1f, 0.1f, 0.12f, 1.f};
