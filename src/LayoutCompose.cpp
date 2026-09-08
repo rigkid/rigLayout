@@ -1,4 +1,5 @@
 #include "LayoutCompose.h"
+#include "LayoutHyphen.h"
 #include "LayoutMeasure.h"
 
 #include "CAssetRef.h"
@@ -36,6 +37,9 @@ std::string lower(std::string s) {
 	}
 	return s;
 }
+
+/// Active hyphenator for the running compose (static storage - never dangles).
+const Hyphenator* gHyphen = nullptr;
 
 int nextLayerOrder(MEcs& ecs, entt::entity page) {
 	int maxOrder = -1;
@@ -943,6 +947,31 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 			cur.push_back(w[i]);
 		}
 		frags.push_back(cur);
+		// No authored soft hyphens: ask the dictionary. Punctuation at the
+		// edges stays attached; only the letter core hyphenates.
+		if (frags.size() == 1 && gHyphen != nullptr) {
+			const std::string whole = frags.front();
+			size_t s = 0;
+			size_t e = whole.size();
+			while (s < e && !std::isalpha(static_cast<unsigned char>(whole[s]))) {
+				++s;
+			}
+			while (e > s && !std::isalpha(static_cast<unsigned char>(whole[e - 1]))) {
+				--e;
+			}
+			if (e > s) {
+				const auto cuts = gHyphen->breaks(whole.substr(s, e - s));
+				if (!cuts.empty()) {
+					frags.clear();
+					size_t prev = 0;
+					for (const size_t cut : cuts) {
+						frags.push_back(whole.substr(prev, s + cut - prev));
+						prev = s + cut;
+					}
+					frags.push_back(whole.substr(prev));
+				}
+			}
+		}
 		for (size_t i = 0; i < frags.size(); ++i) {
 			if (frags[i].empty()) {
 				continue;
@@ -1780,6 +1809,22 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 	const auto defaultFont = ensureFontAsset(ecs, opts.defaultFontPath);
 	TextMeasure measure(opts.packetRoot);
 	int placed = 0;
+
+	// Hyphenation patterns load once per path (Relay recomposes often).
+	{
+		static Hyphenator sHyphen;
+		static std::string sHyphenPath;
+		const std::string dic =
+			opts.hyphenationDic.empty() ? "data/hyph/hyph_en_US.dic" : opts.hyphenationDic;
+		if (dic != sHyphenPath) {
+			sHyphen = Hyphenator{};
+			if (sHyphen.load(dic)) {
+				spdlog::info("[rigLayout] hyphenation patterns: {}", dic);
+			}
+			sHyphenPath = dic;
+		}
+		gHyphen = sHyphen.ready() ? &sHyphen : nullptr;
+	}
 
 	struct PageFlow {
 		entt::entity page{entt::null};

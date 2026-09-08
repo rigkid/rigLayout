@@ -22,6 +22,8 @@ namespace layout {
 struct ComposeOptions {
 	std::string packetRoot;	  ///< Directory containing the .rig (asset path root)
 	std::string defaultFontPath; ///< Relative or absolute face for body text
+	std::string hyphenationDic; ///< Liang pattern file (libhyphen .dic). Empty = try
+								///< data/hyph/hyph_en_US.dic next to the app.
 	bool clearPreviousBake = true;
 	bool streamCsvRegistry = false; ///< Second pass - full CSV as extra pages
 	int csvRowsPerPage = 40;
