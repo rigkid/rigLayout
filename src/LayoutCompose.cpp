@@ -136,6 +136,7 @@ void applyParagraphVisual(ecs::CLayoutParagraphStyle& out, const ecs::CLayoutPar
 	out.lastLineAlignment = s.lastLineAlignment;
 	out.keepFirstLines = s.keepFirstLines;
 	out.keepLastLines = s.keepLastLines;
+	out.keepLastWords = s.keepLastWords;
 	out.alignToBaselineGrid = s.alignToBaselineGrid;
 	out.baselineGridFirstLineOnly = s.baselineGridFirstLineOnly;
 	out.paint = s.paint;
@@ -1116,6 +1117,37 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 		}
 	}
 
+	// Runt keep: the style's keepLastWords glues the paragraph's final words
+	// - and any hyphen opportunities inside them - into one unbreakable tail,
+	// so the last line never carries a lone word.
+	if (vis.keepLastWords > 1 && !atoms.empty()) {
+		size_t segStart = 0;
+		for (size_t i = atoms.size(); i-- > 0;) {
+			if (atoms[i].newline) {
+				segStart = i + 1;
+				break;
+			}
+		}
+		if (segStart < atoms.size()) {
+			const size_t lastIdx = atoms.size() - 1;
+			size_t s = lastIdx;
+			int gaps = 0;
+			while (s > segStart) {
+				if (atoms[s - 1].spaceAfter) {
+					if (gaps + 1 >= vis.keepLastWords) {
+						break; // s starts the first kept word
+					}
+					++gaps;
+				}
+				--s;
+			}
+			for (size_t i = s; i < lastIdx; ++i) {
+				atoms[i].breakAfter = false;
+				atoms[i].hyphenAtBreak = false;
+			}
+		}
+	}
+
 	struct LineItem {
 		std::string text;
 		entt::entity style{entt::null};
@@ -1465,6 +1497,23 @@ int countWrappedLines(MEcs& ecs, TextMeasure* measure, float contentW,
 			}
 		}
 		pushWord(cur, run.style);
+	}
+
+	// Mirror compose's runt keep: the final words wrap as one unit.
+	if (vis.keepLastWords > 1 && !words.empty()) {
+		size_t s = words.size();
+		int taken = 0;
+		while (s > 0 && !words[s - 1].newline && taken < vis.keepLastWords) {
+			--s;
+			++taken;
+		}
+		if (taken > 1) {
+			for (size_t i = s + 1; i < words.size(); ++i) {
+				words[s].text += ' ';
+				words[s].text += words[i].text;
+			}
+			words.resize(s + 1);
+		}
 	}
 
 	int lines = 0;
