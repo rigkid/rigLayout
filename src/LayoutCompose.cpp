@@ -554,6 +554,15 @@ entt::entity sectionForPage(MEcs& ecs, entt::entity page) {
 }
 
 int sectionPageNumber(MEcs& ecs, entt::entity page) {
+	// An explicit numeric page name is the host's printed folio (a split
+	// register page repeats its number); section index math covers the rest.
+	try {
+		const int n = std::stoi(ecs.getComponent<ecs::CPage>(page).name);
+		if (n > 0) {
+			return n;
+		}
+	} catch (...) {
+	}
 	const auto secPage = sectionForPage(ecs, page);
 	const int printed = folioNumber(ecs.getComponent<ecs::CPage>(page));
 	if (secPage == entt::null || !ecs.hasComponent<ecs::CLayoutSection>(secPage)) {
@@ -648,7 +657,12 @@ entt::entity masterForPage(MEcs& ecs, entt::entity page) {
 	}
 	if (ecs.hasComponent<ecs::CLayoutAppliedMaster>(page)) {
 		const auto m = ecs.getComponent<ecs::CLayoutAppliedMaster>(page).master;
-		if (m != entt::null && ecs.registry().valid(m)) {
+		if (m == entt::null) {
+			// An authored applied_master with no master is an explicit opt-out:
+			// the page stays chrome-free (section pads, true blanks).
+			return entt::null;
+		}
+		if (ecs.registry().valid(m)) {
 			return m;
 		}
 	}
@@ -1799,7 +1813,54 @@ void ensureDefaultStylesheet(MEcs& ecs, const ComposeOptions& opts) {
 	}
 }
 
+/// Honour CLayoutSection::startSide: when a section opens on the wrong
+/// physical side (index 0 is a recto), slide the section right by one and
+/// drop in a chrome-free pad page, the blank verso a printed book would
+/// carry there. Idempotent - a satisfied section inserts nothing.
+int enforceSectionStartSides(MEcs& ecs) {
+	std::vector<entt::entity> pages;
+	for (auto e : ecs.view<ecs::CPage>()) {
+		if (!isMasterPage(ecs, e)) {
+			pages.push_back(e);
+		}
+	}
+	std::sort(pages.begin(), pages.end(), [&](entt::entity a, entt::entity b) {
+		return ecs.getComponent<ecs::CPage>(a).index < ecs.getComponent<ecs::CPage>(b).index;
+	});
+	int inserted = 0;
+	for (size_t i = 0; i < pages.size(); ++i) {
+		const auto page = pages[i];
+		if (!ecs.hasComponent<ecs::CLayoutSection>(page)) {
+			continue;
+		}
+		const auto& sec = ecs.getComponent<ecs::CLayoutSection>(page);
+		if (sec.startSide == 0) {
+			continue;
+		}
+		const int idx = ecs.getComponent<ecs::CPage>(page).index;
+		const bool physRecto = (idx % 2) == 0;
+		const bool wantRecto = sec.startSide == 1;
+		if (physRecto == wantRecto) {
+			continue;
+		}
+		for (size_t j = i; j < pages.size(); ++j) {
+			ecs.getComponent<ecs::CPage>(pages[j]).index += 1;
+		}
+		ecs::CPage pad = ecs.getComponent<ecs::CPage>(page);
+		pad.index = idx;
+		pad.name.clear();
+		std::swap(pad.marginLeft, pad.marginRight);
+		auto e = ecs.createEntity("section-pad");
+		ecs.addComponent(e, pad);
+		ecs.addComponent(e, ecs::CTransform{});
+		ecs.addComponent(e, ecs::CLayoutAppliedMaster{entt::null});
+		++inserted;
+	}
+	return inserted;
+}
+
 int instantiateMasters(MEcs& ecs, TextMeasure* measure) {
+	enforceSectionStartSides(ecs);
 	assignAppliedMasters(ecs);
 
 	std::vector<entt::entity> doomed;
