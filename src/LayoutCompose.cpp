@@ -337,6 +337,20 @@ entt::entity placeText(MEcs& ecs, entt::entity page, float x, float y, const std
 		bake.width = measure->width(ecs, t);
 	}
 	ecs.addComponent(e, t);
+	// Exact ink: the style's paint entity rides the placed text so rigPdf
+	// emits its cmyk / separation; CText.rgba stays the screen value.
+	entt::entity inkPaint = style.paint;
+	if (charStyle != entt::null) {
+		const auto chPaint = resolveCharacterVisual(ecs, charStyle).paint;
+		if (chPaint != entt::null) {
+			inkPaint = chPaint;
+		}
+	}
+	if (inkPaint != entt::null) {
+		ecs::CPaintFill pf;
+		pf.paint = inkPaint;
+		ecs.addComponent(e, pf);
+	}
 	ecs::CTransform xf;
 	xf.position = {x, y, 0.f};
 	// Baseline shift rides the character style: positive raises the run.
@@ -357,7 +371,8 @@ entt::entity placeText(MEcs& ecs, entt::entity page, float x, float y, const std
 }
 
 entt::entity placeSwatch(MEcs& ecs, entt::entity page, float x, float y, float w, float h,
-						 const glm::vec4& rgba, entt::entity storyBlock = entt::null) {
+						 const glm::vec4& rgba, entt::entity storyBlock = entt::null,
+						 entt::entity paint = entt::null) {
 	auto e = ecs.createEntity("bake-swatch");
 	ecs::CRectangle rect;
 	rect.x = 0.f;
@@ -371,6 +386,12 @@ entt::entity placeSwatch(MEcs& ecs, entt::entity page, float x, float y, float w
 	// emits as a massive rule around every cell chip.
 	style.hasStroke = false;
 	ecs.addComponent(e, style);
+	// Paint entity (CColor) rides along so rigPdf keeps exact cmyk / separation.
+	if (paint != entt::null) {
+		ecs::CPaintFill pf;
+		pf.paint = paint;
+		ecs.addComponent(e, pf);
+	}
 	ecs::CTransform xf;
 	xf.position = {x, y, 0.f};
 	ecs.addComponent(e, xf);
@@ -1706,14 +1727,25 @@ void ensureDefaultStylesheet(MEcs& ecs, const ComposeOptions& opts) {
 		break;
 	}
 	if (!hasTableStyle) {
+		// Colours are paint entities so a document keeps exact ink: greys get a
+		// K-only cmyk twin, which a print host emits without rgb conversion.
+		auto makePaint = [&ecs](const char* name, glm::vec4 rgba, float k) {
+			auto p = ecs.createEntity(name);
+			ecs::CColor c;
+			c.rgba = rgba;
+			c.cmyk = {0.f, 0.f, 0.f, k};
+			ecs.addComponent(p, c);
+			return p;
+		};
 		auto e = ecs.createEntity("table-style");
 		ecs::CLayoutTableStyle s;
 		s.name = "Table";
 		s.borderStroke = 0.f;
-		s.borderColor = {0.f, 0.f, 0.f, 0.f};
 		s.cellInset = 2.f;
-		s.headerFill = {0.88f, 0.88f, 0.90f, 1.f};
-		s.rowStripeFill = {0.94f, 0.94f, 0.95f, 1.f};
+		s.headerFill = makePaint("table-header-fill", {0.88f, 0.88f, 0.90f, 1.f}, 0.12f);
+		s.rowStripeFill = makePaint("table-stripe-fill", {0.94f, 0.94f, 0.95f, 1.f}, 0.06f);
+		s.cellInk = makePaint("table-cell-ink", {0.07f, 0.07f, 0.09f, 1.f}, 1.f);
+		s.headerInk = makePaint("table-header-ink", {0.22f, 0.22f, 0.26f, 1.f}, 0.78f);
 		ecs.addComponent(e, s);
 	}
 }
@@ -1950,6 +1982,26 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 	PlaceCtx ctx;
 	ctx.ecs = &ecs;
 
+	// Keep options live on the paragraph style: keepWithNext binds a block to
+	// the one after it (headings), keepWithPrevious to the one before it
+	// (captions).
+	auto styleKeepWithNext = [&](entt::entity blockEnt) {
+		if (!ecs.hasComponent<ecs::CStoryParagraph>(blockEnt)) {
+			return false;
+		}
+		const auto st = ecs.getComponent<ecs::CStoryParagraph>(blockEnt).style;
+		return st != entt::null && ecs.hasComponent<ecs::CStoryParagraphStyle>(st) &&
+			   ecs.getComponent<ecs::CStoryParagraphStyle>(st).keepWithNext;
+	};
+	auto styleKeepWithPrevious = [&](entt::entity blockEnt) {
+		if (!ecs.hasComponent<ecs::CStoryParagraph>(blockEnt)) {
+			return false;
+		}
+		const auto st = ecs.getComponent<ecs::CStoryParagraph>(blockEnt).style;
+		return st != entt::null && ecs.hasComponent<ecs::CStoryParagraphStyle>(st) &&
+			   ecs.getComponent<ecs::CStoryParagraphStyle>(st).keepWithPrevious;
+	};
+
 	for (const auto& job : jobs) {
 		ctx.bind(job.page);
 		ctx.bindChain(job.flow);
@@ -2027,8 +2079,40 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 				if (emptyRuns) {
 					continue;
 				}
-				if (ctx.full(leadLocal + spaceBefore)) {
-					ctx.overflow();
+				// Break before a paragraph, never inside it: when the whole
+				// paragraph won't fit the space left but would fit a fresh
+				// page, overflow now. A keep pair — this style keeps next
+				// (headings) or the following style keeps previous (captions)
+				// — also reserves a taste of the following block so neither
+				// is stranded alone at a page edge.
+				{
+					const float remaining = ctx.contentBottom - ctx.cursorY;
+					const float pageBody =
+						std::max(0.f, ctx.contentBottom - ctx.spec.marginTop);
+					float need = estimateParagraphHeight(ecs, &measure, ctx.contentW, unit, para,
+														 defaultFont, listIndex + 1);
+					const bool keepPair =
+						bi + 1 < blocks.size() &&
+						(styleKeepWithNext(block) || styleKeepWithPrevious(blocks[bi + 1]));
+					if (keepPair && bi + 1 < blocks.size()) {
+						float nextNeed = leadLocal * 3.f;
+						const auto next = blocks[bi + 1];
+						if (ecs.hasComponent<ecs::CStoryParagraph>(next)) {
+							nextNeed = std::min(
+								nextNeed,
+								estimateParagraphHeight(
+									ecs, &measure, ctx.contentW, unit,
+									ecs.getComponent<ecs::CStoryParagraph>(next), defaultFont,
+									listIndex + 1));
+						}
+						need += nextNeed;
+					}
+					if (need > remaining && need <= pageBody) {
+						ctx.overflow();
+					} else if (ctx.full(leadLocal + spaceBefore)) {
+						// Paragraph taller than a page: fall back to line flow.
+						ctx.overflow();
+					}
 				}
 				ctx.cursorY += spaceBefore;
 				emitWrapped(ecs, ctx, &measure, para.runs, prefix, vis, sizeLocal, leadLocal,
@@ -2046,7 +2130,16 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 					w = ctx.contentW;
 				}
 				const float gap = std::max(ctx.spec.unit == "mm" ? 3.f : 0.12f, h * 0.02f);
-				if (ctx.full(h + gap)) {
+				// A caption styled keep-previous travels with its image: the
+				// image only fits if the whole caption fits below it.
+				float captionNeed = 0.f;
+				if (bi + 1 < blocks.size() && styleKeepWithPrevious(blocks[bi + 1])) {
+					captionNeed = estimateParagraphHeight(
+						ecs, &measure, ctx.contentW, unit,
+						ecs.getComponent<ecs::CStoryParagraph>(blocks[bi + 1]), defaultFont,
+						listIndex + 1);
+				}
+				if (ctx.full(h + gap + captionNeed)) {
 					ctx.overflow();
 				}
 				placeImage(ecs, ctx.page, ctx.cursorX, ctx.cursorY, w, h, img.path, block);
@@ -2115,10 +2208,16 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 				cellStyle.leading = tableStyle.cellLeading > 0.f ? tableStyle.cellLeading : 13.f;
 				cellStyle.spaceBefore = 0.f;
 				cellStyle.spaceAfter = 0.f;
-				cellStyle.rgba = tableStyle.cellInk;
+				// Inks are paint entities; rgba is the resolved screen value and
+				// the POD-default grey covers documents that say nothing.
+				cellStyle.paint = tableStyle.cellInk;
+				cellStyle.rgba = {0.07f, 0.07f, 0.09f, 1.f};
+				applyPaintRgba(ecs, cellStyle.paint, cellStyle.rgba);
 				cellStyle.font = defaultFont;
 				ecs::CLayoutParagraphStyle headStyle = cellStyle;
-				headStyle.rgba = tableStyle.headerInk;
+				headStyle.paint = tableStyle.headerInk;
+				headStyle.rgba = {0.22f, 0.22f, 0.26f, 1.f};
+				applyPaintRgba(ecs, headStyle.paint, headStyle.rgba);
 				headStyle.font = gBoldFont != entt::null ? gBoldFont : defaultFont;
 				float sizeLocal = cellStyle.fontSize;
 				float leadLocal = cellStyle.leading;
@@ -2163,14 +2262,68 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 					return text;
 				};
 
-				auto cellLines = [&](const ecs::StoryCell& cell) {
-					// One typeset line per row — wrap-to-height was making tables
-					// a block tall. Overflow stays in the cell.
+				auto cellChipCount = [&](const ecs::StoryCell& cell) {
+					int n = 0;
+					for (auto b : cell.blocks) {
+						if (!ecs.hasComponent<ecs::CStoryParagraph>(b)) {
+							continue;
+						}
+						for (const auto& run : ecs.getComponent<ecs::CStoryParagraph>(b).runs) {
+							if (isSwatchRun(run)) {
+								++n;
+							}
+						}
+					}
+					return n;
+				};
+
+				auto cellLines = [&](const ecs::StoryCell& cell, int row) {
+					// Greedy word wrap bounded by the measured cell width: a long
+					// prose cell grows its row instead of bleeding past the table
+					// edge. (Unbounded wrap-to-height was making tables a block
+					// tall; wrapping to the column span keeps rows honest.)
 					std::string text = cellPlain(cell);
 					if (text.empty()) {
 						text = " ";
 					}
-					return std::vector<std::string>{text};
+					const bool header = row < headerRows;
+					const auto& style = header ? headStyle : cellStyle;
+					const auto face =
+						header && gBoldFont != entt::null ? gBoldFont : defaultFont;
+					float avail =
+						colSpanW(cell.column, std::max(1, cell.columnSpan)) - inset * 2.f;
+					avail -= static_cast<float>(cellChipCount(cell)) * (chip + chipGap);
+					avail = std::max(avail, 0.001f);
+					std::vector<std::string> lines;
+					std::string current;
+					size_t pos = 0;
+					while (pos <= text.size()) {
+						size_t next = text.find(' ', pos);
+						if (next == std::string::npos) {
+							next = text.size();
+						}
+						const std::string word = text.substr(pos, next - pos);
+						if (!word.empty()) {
+							const std::string candidate =
+								current.empty() ? word : current + " " + word;
+							const float w = measurePiece(ecs, &measure, style, sizeLocal, face,
+														 entt::null, candidate);
+							if (w > avail && !current.empty()) {
+								lines.push_back(current);
+								current = word;
+							} else {
+								current = candidate;
+							}
+						}
+						if (next >= text.size()) {
+							break;
+						}
+						pos = next + 1;
+					}
+					if (!current.empty() || lines.empty()) {
+						lines.push_back(current.empty() ? " " : current);
+					}
+					return lines;
 				};
 
 				// Numbers set flush right so digits share an edge down the column.
@@ -2212,7 +2365,12 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 					if (row < 0 || row > maxRow) {
 						return 0.f;
 					}
-					float h = leadLocal + inset * 2.f;
+					int lineCount = 1;
+					for (const auto* cell : byRow[static_cast<size_t>(row)]) {
+						lineCount = std::max(
+							lineCount, static_cast<int>(cellLines(*cell, row).size()));
+					}
+					float h = leadLocal * static_cast<float>(lineCount) + inset * 2.f;
 					if (rowHasChip(row)) {
 						h = std::max(h, chip + inset * 2.f);
 					}
@@ -2231,13 +2389,17 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 						const float y0 = ctx.cursorY;
 						const float cellW = colSpanW(cell->column, std::max(1, cell->columnSpan));
 						glm::vec4 fill{0.f, 0.f, 0.f, 0.f};
+						entt::entity fillPaint = entt::null;
 						if (row < headerRows) {
-							fill = tableStyle.headerFill;
+							fillPaint = tableStyle.headerFill;
+							fill = {0.90f, 0.90f, 0.92f, 1.f};
 						} else if ((row - headerRows) % 2 == 1) {
-							fill = tableStyle.rowStripeFill;
+							fillPaint = tableStyle.rowStripeFill;
+							fill = {0.96f, 0.96f, 0.97f, 1.f};
 						}
+						applyPaintRgba(ecs, fillPaint, fill);
 						if (fill.a > 0.01f) {
-							placeSwatch(ecs, ctx.page, x, y0, cellW, h, fill, block);
+							placeSwatch(ecs, ctx.page, x, y0, cellW, h, fill, block, fillPaint);
 							++placed;
 						}
 						x += inset;
@@ -2257,16 +2419,20 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 									rgba = {0.5f, 0.5f, 0.5f, 1.f};
 								}
 								const float cy = y0 + std::max(0.f, (h - chip) * 0.5f);
-								placeSwatch(ecs, ctx.page, x, cy, chip, chip, rgba, block);
+								placeSwatch(ecs, ctx.page, x, cy, chip, chip, rgba, block,
+											ch.paint);
 								x += chip + chipGap;
 								++placed;
 								chips = true;
 							}
 						}
-						const auto lines = cellLines(*cell);
-						// CText y is the baseline in PDF emit: center the cap
-						// height inside the row band.
-						const float textY = y0 + (h + sizeLocal * 0.7f) * 0.5f;
+						const auto lines = cellLines(*cell, row);
+						// CText y is the baseline in PDF emit: center the wrapped
+						// block of lines inside the row band.
+						float textY =
+							y0 + (h - (static_cast<float>(lines.size()) - 1.f) * leadLocal +
+								  sizeLocal * 0.7f) *
+									 0.5f;
 						const bool header = row < headerRows;
 						const auto& style = header ? headStyle : cellStyle;
 						const auto face =
@@ -2292,6 +2458,7 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 										  &measure, entt::null, block);
 								++placed;
 							}
+							textY += leadLocal;
 						}
 					}
 					ctx.cursorY += h;
