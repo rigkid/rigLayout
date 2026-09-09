@@ -2115,9 +2115,10 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 				cellStyle.leading = tableStyle.cellLeading > 0.f ? tableStyle.cellLeading : 13.f;
 				cellStyle.spaceBefore = 0.f;
 				cellStyle.spaceAfter = 0.f;
-				cellStyle.rgba = {0.1f, 0.1f, 0.12f, 1.f};
+				cellStyle.rgba = tableStyle.cellInk;
 				cellStyle.font = defaultFont;
 				ecs::CLayoutParagraphStyle headStyle = cellStyle;
+				headStyle.rgba = tableStyle.headerInk;
 				headStyle.font = gBoldFont != entt::null ? gBoldFont : defaultFont;
 				float sizeLocal = cellStyle.fontSize;
 				float leadLocal = cellStyle.leading;
