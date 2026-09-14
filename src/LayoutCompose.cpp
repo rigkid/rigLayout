@@ -137,6 +137,7 @@ void applyParagraphVisual(ecs::CLayoutParagraphStyle& out, const ecs::CLayoutPar
 	out.keepFirstLines = s.keepFirstLines;
 	out.keepLastLines = s.keepLastLines;
 	out.keepLastWords = s.keepLastWords;
+	out.hyphenate = s.hyphenate;
 	out.alignToBaselineGrid = s.alignToBaselineGrid;
 	out.baselineGridFirstLineOnly = s.baselineGridFirstLineOnly;
 	out.paint = s.paint;
@@ -1021,8 +1022,9 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 		}
 		frags.push_back(cur);
 		// No authored soft hyphens: ask the dictionary. Punctuation at the
-		// edges stays attached; only the letter core hyphenates.
-		if (frags.size() == 1 && gHyphen != nullptr) {
+		// edges stays attached; only the letter core hyphenates. A style
+		// with hyphenate off skips the dictionary (soft hyphens still break).
+		if (frags.size() == 1 && gHyphen != nullptr && vis.hyphenate) {
 			const std::string whole = frags.front();
 			size_t s = 0;
 			size_t e = whole.size();
@@ -1674,6 +1676,16 @@ void ensureDefaultStylesheet(MEcs& ecs, const ComposeOptions& opts) {
 		{"Numbered List", 10.f, 13.f, 0.f, 4.f, 0}, {"Note", 11.f, 15.f, 0.f, 8.f, 0},
 	};
 
+	// Hyphenation is a book-wide voice: freshly derived styles follow the
+	// Paragraph base, so an authored "hyphenate": false reaches every style.
+	const auto baseHyphenate = [&ecs]() {
+		const auto base = layoutStyleForStory(ecs, findStoryStyleByName(ecs, "Paragraph"));
+		if (base != entt::null && ecs.hasComponent<ecs::CLayoutParagraphStyle>(base)) {
+			return ecs.getComponent<ecs::CLayoutParagraphStyle>(base).hyphenate;
+		}
+		return true;
+	};
+
 	for (const auto& spec : kSpecs) {
 		const auto story = findStoryStyleByName(ecs, spec.storyName);
 		if (story == entt::null || layoutStyleForStory(ecs, story) != entt::null) {
@@ -1692,6 +1704,7 @@ void ensureDefaultStylesheet(MEcs& ecs, const ComposeOptions& opts) {
 		s.lastLineAlignment = spec.alignment;
 		s.firstLineIndent = 0.f;
 		s.rgba = {0.05f, 0.05f, 0.08f, 1.f};
+		s.hyphenate = baseHyphenate();
 		ecs.addComponent(e, s);
 	}
 
@@ -1749,6 +1762,7 @@ void ensureDefaultStylesheet(MEcs& ecs, const ComposeOptions& opts) {
 		s.leading = 13.f;
 		s.spaceAfter = 6.f;
 		s.rgba = {0.05f, 0.05f, 0.08f, 1.f};
+		s.hyphenate = baseHyphenate();
 		ecs.addComponent(e, s);
 	}
 	for (auto story : ecs.view<ecs::CStoryCharacterStyle>()) {
