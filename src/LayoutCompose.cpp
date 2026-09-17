@@ -22,6 +22,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <sstream>
 #include <vector>
 
@@ -1873,6 +1874,120 @@ int enforceSectionStartSides(MEcs& ecs) {
 	return inserted;
 }
 
+/// Fallback face for chrome text whose paragraph style names no font: the
+/// first regular (non bold / italic) font asset in the document. rigPdf
+/// skips CText without a face, so chrome must always carry one.
+entt::entity chromeFallbackFont(MEcs& ecs) {
+	for (auto e : ecs.view<ecs::CAssetRef>()) {
+		const auto& a = ecs.getComponent<ecs::CAssetRef>(e);
+		if (a.kind != ecs::CAssetRef::Kind::Font || a.path.empty()) {
+			continue;
+		}
+		const auto name = std::filesystem::path(a.path).filename().string();
+		if (name.find("Bold") != std::string::npos || name.find("Italic") != std::string::npos) {
+			continue;
+		}
+		return e;
+	}
+	return entt::null;
+}
+
+/// Document-authored page chrome: a master child carrying both a story flow
+/// and a rectangle is a chrome text frame (folio, running header). Each
+/// paragraph sets one line inside the frame - chrome does not wrap - with
+/// alignment, size, leading, paint, and baseline-grid snap taken from the
+/// paragraph style. Tokens resolve per page; the stamps are ordinary master
+/// items, so eviction keeps them and every re-instantiation refreshes them.
+int stampChromeFlow(MEcs& ecs, TextMeasure* measure, entt::entity child, entt::entity page,
+					const ecs::CPage& sheet, const std::string& folio, int printed, int pages,
+					const std::string& title, const std::string& section,
+					entt::entity fallbackFont) {
+	const auto& rect = ecs.getComponent<ecs::CRectangle>(child);
+	glm::vec3 pos{0.f, 0.f, 0.f};
+	if (ecs.hasComponent<ecs::CTransform>(child)) {
+		pos = ecs.getComponent<ecs::CTransform>(child).position;
+	}
+	float insetT = 0.f;
+	float insetR = 0.f;
+	float insetB = 0.f;
+	float insetL = 0.f;
+	if (ecs.hasComponent<ecs::CTextFrame>(child)) {
+		const auto& tf = ecs.getComponent<ecs::CTextFrame>(child);
+		insetT = tf.insetTop;
+		insetR = tf.insetRight;
+		insetB = tf.insetBottom;
+		insetL = tf.insetLeft;
+	}
+	const float frameX = pos.x + rect.x + insetL;
+	const float frameW = std::max(rect.width - insetL - insetR, 0.001f);
+	const float frameBottom = pos.y + rect.y + rect.height - insetB;
+	float cursorY = pos.y + rect.y + insetT;
+
+	const std::string unit = sheet.unit.empty() ? "in" : sheet.unit;
+	auto* grid = documentGrid(ecs);
+	int made = 0;
+	for (auto block : ecs.getComponent<ecs::CStoryFlow>(child).blocks) {
+		if (block == entt::null || !ecs.registry().valid(block) ||
+			!ecs.hasComponent<ecs::CStoryParagraph>(block)) {
+			continue;
+		}
+		const auto& para = ecs.getComponent<ecs::CStoryParagraph>(block);
+		auto vis = resolveParagraphVisual(ecs, para.style);
+		float size = vis.fontSize;
+		float lead = vis.leading;
+		float before = vis.spaceBefore;
+		float after = vis.spaceAfter;
+		ptToPage(unit, size, lead, before, after);
+		cursorY += before;
+		if (vis.alignToBaselineGrid && grid != nullptr && grid->baselineEnabled &&
+			grid->baselineIncrement > 1e-4f) {
+			const float inc = baselineIncrementPage(*grid, unit);
+			const float start =
+				sheet.marginTop +
+				(unit == "in" ? grid->baselineStart / 72.f
+							  : (unit == "mm" ? grid->baselineStart * 25.4f / 72.f
+											  : grid->baselineStart));
+			cursorY = cursorY <= start
+						  ? start
+						  : start + std::ceil((cursorY - start) / inc - 1e-4f) * inc;
+		}
+		if (cursorY > frameBottom + 1e-3f) {
+			break; // frame is full - chrome does not overflow
+		}
+		std::string text;
+		for (const auto& r : para.runs) {
+			text += r.text;
+		}
+		// {{page}} takes the section-formatted folio; the plain resolver
+		// handles {{pageCount}} / {{title}} / {{section}}.
+		for (;;) {
+			const auto at = text.find("{{page}}");
+			if (at == std::string::npos) {
+				break;
+			}
+			text.replace(at, 8, folio);
+		}
+		text = resolveTokens(std::move(text), printed, pages, title, section);
+		if (text.empty()) {
+			cursorY += lead + after;
+			continue;
+		}
+		const float w = measurePiece(ecs, measure, vis, size, fallbackFont, entt::null, text);
+		float x = frameX;
+		if (vis.alignment == 1) {
+			x += (frameW - w) * 0.5f;
+		} else if (vis.alignment == 2) {
+			x += frameW - w;
+		}
+		auto e = placeText(ecs, page, x, cursorY, text, vis, size, fallbackFont, measure,
+						   entt::null, block);
+		ecs.addComponent(e, CLayoutMasterItem{1});
+		++made;
+		cursorY += lead + after;
+	}
+	return made;
+}
+
 int instantiateMasters(MEcs& ecs, TextMeasure* measure) {
 	enforceSectionStartSides(ecs);
 	assignAppliedMasters(ecs);
@@ -1889,12 +2004,23 @@ int instantiateMasters(MEcs& ecs, TextMeasure* measure) {
 
 	const int pages = documentPageCount(ecs);
 	const std::string title = projectTitle(ecs);
+	const auto chromeFont = chromeFallbackFont(ecs);
 	int stamped = 0;
 
+	// Chrome stamping mutates the registry: snapshot pages and children
+	// first so the entt views stay valid.
+	std::vector<entt::entity> docPages;
 	for (auto page : ecs.view<ecs::CPage>()) {
-		if (isMasterPage(ecs, page)) {
-			continue;
+		if (!isMasterPage(ecs, page)) {
+			docPages.push_back(page);
 		}
+	}
+	std::vector<entt::entity> masterKids;
+	for (auto child : ecs.view<ecs::CRelationship>()) {
+		masterKids.push_back(child);
+	}
+
+	for (auto page : docPages) {
 		const auto master = masterForPage(ecs, page);
 		if (master == entt::null) {
 			continue;
@@ -1904,12 +2030,22 @@ int instantiateMasters(MEcs& ecs, TextMeasure* measure) {
 		const std::string folio = formatSectionPage(ecs, page);
 		const std::string section = sectionNameOf(ecs, page);
 
-		for (auto child : ecs.view<ecs::CRelationship>()) {
+		for (auto child : masterKids) {
 			if (ecs.getComponent<ecs::CRelationship>(child).parent != master) {
 				continue;
 			}
-			if (isMasterPage(ecs, child) || ecs.hasComponent<ecs::CPage>(child) ||
-				ecs.hasComponent<ecs::CStoryFlow>(child)) {
+			if (isMasterPage(ecs, child) || ecs.hasComponent<ecs::CPage>(child)) {
+				continue;
+			}
+			if (ecs.hasComponent<ecs::CStoryFlow>(child)) {
+				// Document-authored chrome: a flow in a rectangle is a
+				// chrome text frame - the frame and its paragraph styles
+				// own placement, no synthesized geometry involved.
+				if (ecs.hasComponent<ecs::CRectangle>(child)) {
+					gBakeLayer = defaultMasterLayer(ecs);
+					stamped += stampChromeFlow(ecs, measure, child, page, sheet, folio, printed,
+											   pages, title, section, chromeFont);
+				}
 				continue;
 			}
 
