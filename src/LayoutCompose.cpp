@@ -1960,7 +1960,11 @@ int instantiateMasters(MEcs& ecs, TextMeasure* measure) {
 				if (ecs.hasComponent<ecs::CTransform>(stamp)) {
 					auto& xf = ecs.getComponent<ecs::CTransform>(stamp);
 					if (align == 1) {
-						xf.position.x = (sheet.width - bake.width) * 0.5f;
+						// Centre between the inside and outside margins (the
+						// type area), not the sheet: mirrored margins would
+						// otherwise pull the stamp off the text column.
+						const float inner = sheet.width - sheet.marginLeft - sheet.marginRight;
+						xf.position.x = sheet.marginLeft + (inner - bake.width) * 0.5f;
 					} else if (align == 2) {
 						xf.position.x = sheet.width - sheet.marginRight - bake.width;
 					}
