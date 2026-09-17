@@ -23,7 +23,10 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <optional>
+#include <regex>
 #include <sstream>
+#include <unordered_map>
 #include <vector>
 
 #include <spdlog/spdlog.h>
@@ -143,6 +146,9 @@ void applyParagraphVisual(ecs::CLayoutParagraphStyle& out, const ecs::CLayoutPar
 	out.baselineGridFirstLineOnly = s.baselineGridFirstLineOnly;
 	out.paint = s.paint;
 	out.rgba = s.rgba;
+	if (!s.grepRules.empty()) {
+		out.grepRules = s.grepRules;
+	}
 }
 
 glm::vec4 paintRgba(MEcs& ecs, entt::entity paint) {
@@ -987,11 +993,81 @@ float listHang(MEcs& ecs, TextMeasure* measure, const ecs::CLayoutParagraphStyle
 	return std::max(twoDigit, thisW) + spaceW;
 }
 
+/// GREP styles: split unstyled paragraph text where a rule's regex matches and
+/// hand the match to the rule's character style. Rules run in order; earlier
+/// matches and authored run styles are never restyled. Invalid patterns are
+/// skipped; matching is per run, so a match cannot straddle a style boundary.
+/// Returns an empty vector when the style names no rules - caller keeps the
+/// original runs in that case.
+std::vector<ecs::StoryRun> applyGrepStyles(const ecs::CLayoutParagraphStyle& vis,
+										   const std::vector<ecs::StoryRun>& runs) {
+	std::vector<ecs::StoryRun> out;
+	if (vis.grepRules.empty()) {
+		return out;
+	}
+	// Compose is single-threaded; cache compiled patterns across paragraphs.
+	static std::unordered_map<std::string, std::optional<std::regex>> cache;
+	auto compiled = [](const std::string& pattern) -> const std::regex* {
+		auto it = cache.find(pattern);
+		if (it == cache.end()) {
+			std::optional<std::regex> rx;
+			try {
+				rx.emplace(pattern, std::regex::ECMAScript);
+			} catch (const std::regex_error&) {
+				spdlog::warn("GREP style pattern does not compile: {}", pattern);
+			}
+			it = cache.emplace(pattern, std::move(rx)).first;
+		}
+		return it->second ? &*it->second : nullptr;
+	};
+	out = runs;
+	for (const auto& rule : vis.grepRules) {
+		if (rule.style == entt::null) {
+			continue;
+		}
+		const std::regex* rx = compiled(rule.pattern);
+		if (rx == nullptr) {
+			continue;
+		}
+		std::vector<ecs::StoryRun> next;
+		next.reserve(out.size());
+		for (auto& run : out) {
+			if (run.style != entt::null || run.text.empty()) {
+				next.push_back(std::move(run));
+				continue;
+			}
+			size_t last = 0;
+			for (auto it = std::sregex_iterator(run.text.begin(), run.text.end(), *rx);
+				 it != std::sregex_iterator(); ++it) {
+				const auto& m = *it;
+				if (m.length() == 0) {
+					continue; // zero-width match cannot take a style
+				}
+				const auto pos = static_cast<size_t>(m.position());
+				if (pos > last) {
+					next.push_back({run.text.substr(last, pos - last), entt::null});
+				}
+				next.push_back({m.str(), rule.style});
+				last = pos + static_cast<size_t>(m.length());
+			}
+			if (last == 0) {
+				next.push_back(std::move(run)); // no match; run passes through
+			} else if (last < run.text.size()) {
+				next.push_back({run.text.substr(last), entt::null});
+			}
+		}
+		out = std::move(next);
+	}
+	return out;
+}
+
 void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
-				 const std::vector<ecs::StoryRun>& runs, const std::string& prefix,
+				 const std::vector<ecs::StoryRun>& runsIn, const std::string& prefix,
 				 ecs::CLayoutParagraphStyle vis, float sizeLocal, float leadLocal,
 				 float indentLocal, entt::entity defaultFont, int& placed,
 				 entt::entity storyBlock = entt::null) {
+	const std::vector<ecs::StoryRun> grepRuns = applyGrepStyles(vis, runsIn);
+	const std::vector<ecs::StoryRun>& runs = vis.grepRules.empty() ? runsIn : grepRuns;
 	// Atoms are break opportunities: a word is one atom; soft hyphens
 	// (U+00AD) split a word into atoms that may break with a visible '-'.
 	struct Atom {
@@ -1489,9 +1565,11 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 
 /** @brief Count wrapped lines for a paragraph without placing text. */
 int countWrappedLines(MEcs& ecs, TextMeasure* measure, float contentW,
-					  const std::vector<ecs::StoryRun>& runs, const std::string& prefix,
+					  const std::vector<ecs::StoryRun>& runsIn, const std::string& prefix,
 					  const ecs::CLayoutParagraphStyle& vis, float sizeLocal, float indentLocal,
 					  entt::entity defaultFont) {
+	const std::vector<ecs::StoryRun> grepRuns = applyGrepStyles(vis, runsIn);
+	const std::vector<ecs::StoryRun>& runs = vis.grepRules.empty() ? runsIn : grepRuns;
 	std::vector<StyledWord> words;
 	auto pushWord = [&](std::string w, entt::entity style) {
 		if (!w.empty()) {
