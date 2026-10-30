@@ -2545,9 +2545,40 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 				}
 				// Cell type comes from the document's table style (data, not code);
 				// the POD defaults cover documents that say nothing.
+				const int headerRows = std::max(0, table.headerRowCount);
 				ecs::CLayoutParagraphStyle cellStyle;
 				cellStyle.fontSize = tableStyle.cellSize > 0.f ? tableStyle.cellSize : 8.75f;
 				cellStyle.leading = tableStyle.cellLeading > 0.f ? tableStyle.cellLeading : 13.f;
+				// Header and body cells often carry different authored styles
+				// (a compact head over larger body type). Resolve each group
+				// from its own first styled cell, not the table's first cell.
+				auto adoptCellStyle = [&](ecs::CLayoutParagraphStyle& out, bool headerGroup) {
+					for (const auto& cell : table.cells) {
+						if (cell.row < 0 || (cell.row < headerRows) != headerGroup) {
+							continue;
+						}
+						for (auto b : cell.blocks) {
+							if (!ecs.hasComponent<ecs::CStoryParagraph>(b)) {
+								continue;
+							}
+							const auto vis = resolveParagraphVisual(
+								ecs, ecs.getComponent<ecs::CStoryParagraph>(b).style);
+							if (vis.fontSize <= 0.f) {
+								continue;
+							}
+							out.fontSize = vis.fontSize;
+							out.leading = vis.leading > 0.f ? vis.leading : vis.fontSize * 1.2f;
+							if (vis.font != entt::null) {
+								out.font = vis.font;
+							}
+							if (vis.paint != entt::null) {
+								out.paint = vis.paint;
+							}
+							return;
+						}
+					}
+				};
+				adoptCellStyle(cellStyle, false);
 				cellStyle.spaceBefore = 0.f;
 				cellStyle.spaceAfter = 0.f;
 				// Inks are paint entities; rgba is the resolved screen value and
@@ -2557,15 +2588,20 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 				applyPaintRgba(ecs, cellStyle.paint, cellStyle.rgba);
 				cellStyle.font = defaultFont;
 				ecs::CLayoutParagraphStyle headStyle = cellStyle;
+				adoptCellStyle(headStyle, true);
+				headStyle.spaceBefore = 0.f;
+				headStyle.spaceAfter = 0.f;
 				headStyle.paint = tableStyle.headerInk;
 				headStyle.rgba = {0.22f, 0.22f, 0.26f, 1.f};
 				applyPaintRgba(ecs, headStyle.paint, headStyle.rgba);
 				headStyle.font = gBoldFont != entt::null ? gBoldFont : defaultFont;
 				float sizeLocal = cellStyle.fontSize;
 				float leadLocal = cellStyle.leading;
+				float headSizeLocal = headStyle.fontSize;
+				float headLeadLocal = headStyle.leading;
 				float z0 = 0.f, z1 = 0.f;
 				ptToPage(unit, sizeLocal, leadLocal, z0, z1);
-				const int headerRows = std::max(0, table.headerRowCount);
+				ptToPage(unit, headSizeLocal, headLeadLocal, z0, z1);
 				const float inset = (tableStyle.cellInset > 0.f)
 										? (unit == "mm" ? tableStyle.cellInset * 25.4f / 72.f
 														: tableStyle.cellInset / 72.f)
@@ -2629,7 +2665,16 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 						text = " ";
 					}
 					const bool header = row < headerRows;
+					// A header label in a fixed-geometry table (authored row
+					// heights) stays on one line: its row only fits one line,
+					// and a substitute face running a few points wide must not
+					// reflow the table's pagination (the source cells declare
+					// ClipContentToTextCell=false for the same reason).
+					if (header && !table.rowHeights.empty()) {
+						return std::vector<std::string>{text};
+					}
 					const auto& style = header ? headStyle : cellStyle;
+					const float wrapSize = header ? headSizeLocal : sizeLocal;
 					const auto face =
 						header && gBoldFont != entt::null ? gBoldFont : defaultFont;
 					float avail =
@@ -2648,7 +2693,7 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 						if (!word.empty()) {
 							const std::string candidate =
 								current.empty() ? word : current + " " + word;
-							const float w = measurePiece(ecs, &measure, style, sizeLocal, face,
+							const float w = measurePiece(ecs, &measure, style, wrapSize, face,
 														 entt::null, candidate);
 							if (w > avail && !current.empty()) {
 								lines.push_back(current);
@@ -2703,6 +2748,24 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 					return false;
 				};
 
+				// The cell paragraph's own alignment, when it carries a style:
+				// authored data beats the compositor's house defaults below.
+				auto cellAlign = [&](const ecs::StoryCell& cell, bool& authored) {
+					authored = false;
+					for (auto b : cell.blocks) {
+						if (!ecs.hasComponent<ecs::CStoryParagraph>(b)) {
+							continue;
+						}
+						const auto styleEnt = ecs.getComponent<ecs::CStoryParagraph>(b).style;
+						if (styleEnt == entt::null) {
+							continue;
+						}
+						authored = true;
+						return resolveParagraphVisual(ecs, styleEnt).alignment;
+					}
+					return 0;
+				};
+
 				auto rowHeight = [&](int row) {
 					if (row < 0 || row > maxRow) {
 						return 0.f;
@@ -2712,9 +2775,20 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 						lineCount = std::max(
 							lineCount, static_cast<int>(cellLines(*cell, row).size()));
 					}
-					float h = leadLocal * static_cast<float>(lineCount) + inset * 2.f;
+					const float rowLead = row < headerRows ? headLeadLocal : leadLocal;
+					float h = rowLead * static_cast<float>(lineCount) + inset * 2.f;
 					if (rowHasChip(row)) {
 						h = std::max(h, chip + inset * 2.f);
+					}
+					if (row < static_cast<int>(table.rowHeights.size()) &&
+						table.rowHeights[static_cast<size_t>(row)] > 0.f) {
+						// An authored height (IDML SingleRowHeight) already
+						// includes the cell insets: it is the row's height,
+						// not a leading. Wrapped extra lines may still grow it.
+						float authored = table.rowHeights[static_cast<size_t>(row)];
+						float dummy = 0.f;
+						ptToPage(unit, authored, dummy, dummy, dummy);
+						h = std::max(authored, rowLead * static_cast<float>(lineCount));
 					}
 					return h;
 				};
@@ -2769,38 +2843,52 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 							}
 						}
 						const auto lines = cellLines(*cell, row);
+						const bool header = row < headerRows;
+						const auto& style = header ? headStyle : cellStyle;
+						const float rowSize = header ? headSizeLocal : sizeLocal;
+						const float rowLead = header ? headLeadLocal : leadLocal;
+						const auto face =
+							header && gBoldFont != entt::null ? gBoldFont : defaultFont;
+						bool authoredAlign = false;
+						const int align = cellAlign(*cell, authoredAlign);
 						// CText y is the baseline in PDF emit: center the wrapped
 						// block of lines inside the row band.
 						float textY =
-							y0 + (h - (static_cast<float>(lines.size()) - 1.f) * leadLocal +
-								  sizeLocal * 0.7f) *
+							y0 + (h - (static_cast<float>(lines.size()) - 1.f) * rowLead +
+								  rowSize * 0.7f) *
 									 0.5f;
-						const bool header = row < headerRows;
-						const auto& style = header ? headStyle : cellStyle;
-						const auto face =
-							header && gBoldFont != entt::null ? gBoldFont : defaultFont;
 						for (const auto& line : lines) {
 							if (!line.empty()) {
 								float tx = x;
-								if (header && !chips) {
-									const float w = measurePiece(ecs, &measure, style, sizeLocal,
+								if (!chips && authoredAlign) {
+									const float w = measurePiece(ecs, &measure, style, rowSize,
+																 face, entt::null, line);
+									if (align == 1) {
+										tx = colLeft(cell->column) +
+											 std::max(inset, (cellW - w) * 0.5f);
+									} else if (align == 2) {
+										tx = colLeft(cell->column) +
+											 std::max(inset, cellW - inset - w);
+									}
+								} else if (header && !chips) {
+									const float w = measurePiece(ecs, &measure, style, rowSize,
 																 face, entt::null, line);
 									tx =
 										colLeft(cell->column) + std::max(inset, (cellW - w) * 0.5f);
 								} else if (!header && !chips && numericCell(line)) {
-									const float w = measurePiece(ecs, &measure, style, sizeLocal,
+									const float w = measurePiece(ecs, &measure, style, rowSize,
 																 face, entt::null, line);
 									tx = colLeft(cell->column) + std::max(inset, cellW - inset - w);
 								}
-								placeText(ecs, ctx.page, tx, textY, line, style, sizeLocal, face,
+								placeText(ecs, ctx.page, tx, textY, line, style, rowSize, face,
 										  &measure, entt::null, block);
 								++placed;
 							} else if (!chips) {
-								placeText(ecs, ctx.page, x, textY, " ", style, sizeLocal, face,
+								placeText(ecs, ctx.page, x, textY, " ", style, rowSize, face,
 										  &measure, entt::null, block);
 								++placed;
 							}
-							textY += leadLocal;
+							textY += rowLead;
 						}
 					}
 					ctx.cursorY += h;
