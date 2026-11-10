@@ -5,6 +5,9 @@
 
 #include "core/RigKitEngine.h"
 #include "ecs/MEcs.h"
+#include "LayoutSerializers.h"
+#include "StorySerializers.h"
+#include "rigProject.h"
 
 namespace rigkit {
 
@@ -30,6 +33,13 @@ void rigLayout::setup() {
 	ecs->registerComponent<layout::CLayoutOverflowPage>("LayoutOverflowPage", false);
 	ecs->registerComponent<layout::CLayoutMasterItem>("LayoutMasterItem", false);
 	ecs->registerComponent<layout::CLayoutTextVariable>("LayoutTextVariable", true);
+	if (auto* doc = getPack<rigProject>("rigProject")) {
+		layout::registerSerializers(doc->serializer().registry());
+		story::registerSerializers(doc->serializer().registry());
+		spdlog::info("[rigLayout] registered layout + story codecs on rigProject");
+	} else {
+		spdlog::warn("[rigLayout] rigProject not loaded - layout/story .rig codecs skipped");
+	}
 	spdlog::info("[rigLayout] ready (call compose() after import)");
 }
 

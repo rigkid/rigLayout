@@ -14,6 +14,10 @@ add_library(${PACK_NAME} STATIC
 	src/LayoutMeasure.h
 	src/LayoutOps.cpp
 	src/LayoutOps.h
+	src/LayoutSerializers.cpp
+	src/LayoutSerializers.h
+	src/StorySerializers.cpp
+	src/StorySerializers.h
 )
 target_link_libraries(${PACK_NAME} PUBLIC rigkit)
 if(TARGET imvarfont_core)
