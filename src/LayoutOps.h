@@ -39,5 +39,12 @@ void applyFacingMargins(ecs::CPage& page, float top, float outside, float bottom
 void readFacingMargins(const ecs::CPage& page, bool verso, float& top, float& outside,
 					   float& bottom, float& inside);
 
+/** @brief Copy object styles onto CDrawStyle (and overprint paints) so page and PDF match. */
+void bakeObjectStyles(MEcs& ecs);
+/** @brief Point a shape at an object style and bake it. False when @p object is not a shape. */
+bool assignObjectStyle(MEcs& ecs, entt::entity object, entt::entity style);
+/** @brief Drop the style link. The baked fill and stroke stay on the shape. */
+void clearObjectStyle(MEcs& ecs, entt::entity object);
+
 } // namespace layout
 } // namespace rigkit

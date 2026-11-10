@@ -1,6 +1,7 @@
 #include "LayoutCompose.h"
 #include "LayoutHyphen.h"
 #include "LayoutMeasure.h"
+#include "LayoutOps.h"
 
 #include "ecs/MEcs.h"
 #include "CAssetRef.h"
@@ -66,13 +67,14 @@ int nextLayerOrder(MEcs& ecs, entt::entity page) {
 }
 
 entt::entity gBakeLayer{entt::null};
+int gBakeOrder = -1; ///< >= 0: inherit the frame's CLayer.order (InDesign z)
 int gTableColumn = -1;
 int gTableRow = -1;
 
 void attachLayer(MEcs& ecs, entt::entity e, entt::entity page) {
 	if (!ecs.hasComponent<ecs::CLayer>(e)) {
 		ecs::CLayer layer;
-		layer.order = nextLayerOrder(ecs, page);
+		layer.order = gBakeOrder >= 0 ? gBakeOrder : nextLayerOrder(ecs, page);
 		ecs.addComponent(e, layer);
 	}
 	assignDocumentLayer(ecs, e, gBakeLayer != entt::null ? gBakeLayer : defaultTextLayer(ecs));
@@ -148,6 +150,9 @@ void applyParagraphVisual(ecs::CLayoutParagraphStyle& out, const ecs::CLayoutPar
 	out.rgba = s.rgba;
 	if (!s.grepRules.empty()) {
 		out.grepRules = s.grepRules;
+	}
+	if (!s.tabStops.empty()) {
+		out.tabStops = s.tabStops;
 	}
 }
 
@@ -250,6 +255,8 @@ ecs::CLayoutCharacterStyle resolveCharacterVisual(MEcs& ecs, entt::entity storyS
 		}
 		out.italic = s.italic;
 		out.bold = s.bold;
+		out.underline = s.underline;
+		out.strikeThrough = s.strikeThrough;
 		out.tracking = s.tracking;
 		out.kerningMode = s.kerningMode;
 		out.baselineShift = s.baselineShift;
@@ -327,12 +334,34 @@ void dressText(MEcs& ecs, ecs::CText& t, const ecs::CLayoutParagraphStyle& style
 	if (ch.caseOption == 3) {
 		t.features = t.features.empty() ? "smcp" : t.features + ",smcp";
 	}
+	t.underline = ch.underline;
+	t.strikeThrough = ch.strikeThrough;
 }
+
+/// Frame-local (x, y) → page. Identity when the flow is not in a frame.
+struct Pose2 {
+	glm::mat4 toPage{1.f};
+	glm::quat rot{1.f, 0.f, 0.f, 0.f};
+
+	glm::vec2 map(float x, float y) const {
+		const glm::vec4 p = toPage * glm::vec4(x, y, 0.f, 1.f);
+		return {p.x, p.y};
+	}
+
+	void apply(ecs::CTransform& xf, float x, float y) const {
+		const auto p = map(x, y);
+		xf.position = {p.x, p.y, 0.f};
+		if (std::abs(rot.x) + std::abs(rot.y) + std::abs(rot.z) > 1e-7f) {
+			xf.setRotationQuat(rot);
+		}
+	}
+};
 
 entt::entity placeText(MEcs& ecs, entt::entity page, float x, float y, const std::string& text,
 					   const ecs::CLayoutParagraphStyle& style, float fontSizePage,
 					   entt::entity defaultFont, TextMeasure* measure,
-					   entt::entity charStyle = entt::null, entt::entity storyBlock = entt::null) {
+					   entt::entity charStyle = entt::null, entt::entity storyBlock = entt::null,
+					   const Pose2& pose = Pose2{}) {
 	auto e = ecs.createEntity("bake-text");
 	ecs::CText t;
 	t.text = text;
@@ -360,16 +389,17 @@ entt::entity placeText(MEcs& ecs, entt::entity page, float x, float y, const std
 		pf.paint = inkPaint;
 		ecs.addComponent(e, pf);
 	}
-	ecs::CTransform xf;
-	xf.position = {x, y, 0.f};
+	float ly = y;
 	// Baseline shift rides the character style: positive raises the run.
 	// Scale pt shift into page units via the paragraph's pt size.
 	if (charStyle != entt::null && style.fontSize > 0.f) {
 		const auto ch = resolveCharacterVisual(ecs, charStyle);
 		if (ch.baselineShift != 0.f) {
-			xf.position.y -= fontSizePage * (ch.baselineShift / style.fontSize);
+			ly -= fontSizePage * (ch.baselineShift / style.fontSize);
 		}
 	}
+	ecs::CTransform xf;
+	pose.apply(xf, x, ly);
 	ecs.addComponent(e, xf);
 	ecs::CRelationship rel;
 	rel.parent = page;
@@ -381,7 +411,7 @@ entt::entity placeText(MEcs& ecs, entt::entity page, float x, float y, const std
 
 entt::entity placeSwatch(MEcs& ecs, entt::entity page, float x, float y, float w, float h,
 						 const glm::vec4& rgba, entt::entity storyBlock = entt::null,
-						 entt::entity paint = entt::null) {
+						 entt::entity paint = entt::null, const Pose2& pose = Pose2{}) {
 	auto e = ecs.createEntity("bake-swatch");
 	ecs::CRectangle rect;
 	rect.x = 0.f;
@@ -402,7 +432,7 @@ entt::entity placeSwatch(MEcs& ecs, entt::entity page, float x, float y, float w
 		ecs.addComponent(e, pf);
 	}
 	ecs::CTransform xf;
-	xf.position = {x, y, 0.f};
+	pose.apply(xf, x, y);
 	ecs.addComponent(e, xf);
 	ecs::CRelationship rel;
 	rel.parent = page;
@@ -417,7 +447,8 @@ entt::entity placeSwatch(MEcs& ecs, entt::entity page, float x, float y, float w
 }
 
 entt::entity placeImage(MEcs& ecs, entt::entity page, float x, float y, float w, float h,
-						const std::string& path, entt::entity storyBlock = entt::null) {
+						const std::string& path, entt::entity storyBlock = entt::null,
+						const Pose2& pose = Pose2{}) {
 	auto e = ecs.createEntity("bake-image");
 	ecs::CRectangle rect;
 	rect.x = 0.f;
@@ -430,7 +461,7 @@ entt::entity placeImage(MEcs& ecs, entt::entity page, float x, float y, float w,
 	ref.path = path;
 	ecs.addComponent(e, ref);
 	ecs::CTransform xf;
-	xf.position = {x, y, 0.f};
+	pose.apply(xf, x, y);
 	ecs.addComponent(e, xf);
 	ecs::CRelationship rel;
 	rel.parent = page;
@@ -744,6 +775,8 @@ struct PlaceCtx {
 	int overflows = 0;
 	bool usingFrames = false;
 	bool overset = false;
+	bool fixedChain = false; ///< CLayoutFrameChain::fixed - never add pages past the last frame
+	bool topSeated = false;	 ///< fixed chain: the region's first baseline has been set by ascent
 	std::vector<entt::entity> chainFrames;
 	int frameIndex = -1;
 	int columnIndex = 0;
@@ -758,12 +791,14 @@ struct PlaceCtx {
 	float insetT = 0.f;
 	float insetB = 0.f;
 	entt::entity chainMaster{entt::null};
+	Pose2 pose; ///< frame-local → page; identity on a page-box flow
 
 	void bindPageBox() {
 		cursorX = spec.marginLeft;
 		cursorY = spec.marginTop;
 		contentW = spec.width - spec.marginLeft - spec.marginRight;
 		contentBottom = spec.height - spec.marginBottom;
+		pose = Pose2{};
 	}
 
 	void bind(entt::entity e) {
@@ -795,6 +830,7 @@ struct PlaceCtx {
 		const float colW = std::max(0.001f, (innerW - gutters) / static_cast<float>(columnCount));
 		cursorX = frameX + insetL + (colW + columnGutter) * static_cast<float>(columnIndex);
 		cursorY = frameY + insetT;
+		topSeated = false;
 		contentW = colW;
 		contentBottom = frameY + frameH - insetB;
 	}
@@ -804,12 +840,16 @@ struct PlaceCtx {
 			return false;
 		}
 		const auto& r = ecs->getComponent<ecs::CRectangle>(f);
-		glm::vec3 pos{0.f, 0.f, 0.f};
+		pose = Pose2{};
 		if (ecs->hasComponent<ecs::CTransform>(f)) {
-			pos = ecs->getComponent<ecs::CTransform>(f).position;
+			const auto& xf = ecs->getComponent<ecs::CTransform>(f);
+			pose.toPage = xf.localMatrix();
+			pose.rot = xf.rotation;
 		}
-		frameX = pos.x + r.x;
-		frameY = pos.y + r.y;
+		// Cursor stays in the frame's local box. `pose` carries it onto the page
+		// (rotation, scale, shear) so a turned frame still wraps on its own axes.
+		frameX = r.x;
+		frameY = r.y;
 		frameW = r.width;
 		frameH = r.height;
 		insetL = insetR = insetT = insetB = 0.f;
@@ -826,6 +866,13 @@ struct PlaceCtx {
 		}
 		columnIndex = 0;
 		usingFrames = true;
+		// Type lives on the same document layer and z as its frame, so a
+		// later page item can sit in front of the story the way InDesign does.
+		gBakeLayer = itemDocumentLayer(*ecs, f);
+		if (gBakeLayer == entt::null) {
+			gBakeLayer = defaultTextLayer(*ecs);
+		}
+		gBakeOrder = ecs->hasComponent<ecs::CLayer>(f) ? ecs->getComponent<ecs::CLayer>(f).order : -1;
 		bindColumn();
 		return true;
 	}
@@ -836,12 +883,14 @@ struct PlaceCtx {
 		chainMaster = entt::null;
 		usingFrames = false;
 		overset = false;
+		fixedChain = false;
 		for (auto e : ecs->view<ecs::CLayoutFrameChain>()) {
 			const auto& c = ecs->getComponent<ecs::CLayoutFrameChain>(e);
 			if (c.story != flow) {
 				continue;
 			}
 			chainMaster = c.master;
+			fixedChain = c.fixed;
 			for (auto f : c.frames) {
 				if (f != entt::null && ecs->registry().valid(f) &&
 					ecs->hasComponent<ecs::CRectangle>(f)) {
@@ -901,6 +950,12 @@ struct PlaceCtx {
 				++frameIndex;
 				rebindPageFrom(chainFrames[static_cast<size_t>(frameIndex)]);
 				applyFrame(chainFrames[static_cast<size_t>(frameIndex)]);
+				return;
+			}
+			if (fixedChain) {
+				// Same exit as the page cap: callers already stop on it. No page is added.
+				overflows = 500;
+				overset = true;
 				return;
 			}
 		}
@@ -1079,6 +1134,7 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 		bool hyphenAtBreak = false; ///< breaking here appends '-'
 		float hyphenW = 0.f;
 		bool newline = false; ///< hard line break marker
+		bool tab = false;	  ///< jump to the next paragraph tab stop
 	};
 	std::vector<Atom> atoms;
 	auto pushWord = [&](const std::string& w, entt::entity style) {
@@ -1154,6 +1210,14 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 				Atom nl;
 				nl.newline = true;
 				atoms.push_back(nl);
+			} else if (c == '\t') {
+				pushWord(cur, run.style);
+				cur.clear();
+				Atom tab;
+				tab.tab = true;
+				tab.style = run.style;
+				tab.breakAfter = true;
+				atoms.push_back(tab);
 			} else if (std::isspace(static_cast<unsigned char>(c))) {
 				pushWord(cur, run.style);
 				cur.clear();
@@ -1164,7 +1228,7 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 		pushWord(cur, run.style);
 	}
 	for (auto& a : atoms) {
-		if (a.newline) {
+		if (a.newline || a.tab) {
 			continue;
 		}
 		a.width = measurePiece(ecs, measure, vis, sizeLocal, defaultFont, a.style, a.text);
@@ -1245,6 +1309,34 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 		std::string text;
 		entt::entity style{entt::null};
 		float width = 0.f;
+		bool tab = false;
+	};
+
+	auto tabStep = [&]() {
+		return ctx.spec.unit == "mm" ? 12.7f : 0.5f;
+	};
+	auto nextTabX = [&](float xFromContent) {
+		float best = -1.f;
+		for (const auto& stop : vis.tabStops) {
+			if (stop.position > xFromContent + 1e-4f && (best < 0.f || stop.position < best)) {
+				best = stop.position;
+			}
+		}
+		if (best >= 0.f) {
+			return best;
+		}
+		const float step = std::max(tabStep(), 0.05f);
+		return (std::floor(xFromContent / step) + 1.f) * step;
+	};
+	auto tabAt = [&](float xFromContent) -> const ecs::STabStop* {
+		const ecs::STabStop* best = nullptr;
+		for (const auto& stop : vis.tabStops) {
+			if (stop.position > xFromContent + 1e-4f &&
+				(!best || stop.position < best->position)) {
+				best = &stop;
+			}
+		}
+		return best;
 	};
 	std::vector<LineItem> line;
 	bool firstLine = true;
@@ -1253,7 +1345,12 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 	auto lineWidth = [&]() {
 		float w = 0.f;
 		for (size_t i = 0; i < line.size(); ++i) {
-			if (i > 0) {
+			if (line[i].tab) {
+				const float dest = nextTabX(w);
+				w = std::max(w, dest);
+				continue;
+			}
+			if (i > 0 && !line[i - 1].tab) {
 				w += spaceW;
 			}
 			w += line[i].width;
@@ -1265,12 +1362,38 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 		if (line.empty()) {
 			return;
 		}
-		if (ctx.full(leadLocal)) {
+		// A fixed layout's first line sits by its ascent, not its leading: a short
+		// frame still shows a line whose leading is taller than the frame.
+		auto roomForLine = [&]() {
+			if (!ctx.full(leadLocal)) {
+				return true;
+			}
+			return ctx.usingFrames && ctx.fixedChain &&
+				   ctx.cursorY <= ctx.frameY + ctx.insetT + 1e-4f &&
+				   ctx.contentBottom - ctx.cursorY >= sizeLocal * 0.7f;
+		};
+		if (!roomForLine()) {
 			ctx.overflow();
 		}
-		if (ctx.full(leadLocal)) {
+		if (!roomForLine()) {
 			line.clear();
 			return;
+		}
+		if (ctx.fixedChain && ctx.usingFrames && !ctx.topSeated) {
+			// InDesign's default first-baseline offset: the first baseline hangs one
+			// ascent below the frame's top inset, whatever the leading.
+			ctx.topSeated = true;
+			float asc = 0.f;
+			for (const auto& it : line) {
+				if (it.tab || !measure) {
+					continue;
+				}
+				ecs::CText probe;
+				probe.text = it.text;
+				dressText(ecs, probe, vis, sizeLocal, defaultFont, it.style);
+				asc = std::max(asc, measure->ascent(ecs, probe));
+			}
+			ctx.cursorY = std::max(ctx.cursorY, ctx.frameY + ctx.insetT + asc);
 		}
 		const float indent = (firstLine ? indentLocal : 0.f) + vis.leftIndent + hang;
 		const float avail = std::max(ctx.contentW - indent - vis.rightIndent, 0.001f);
@@ -1301,8 +1424,87 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 		if (firstLine && !prefix.empty()) {
 			const float numX = ctx.cursorX + vis.leftIndent + (gutter - prefixW);
 			placeText(ecs, ctx.page, numX, ctx.cursorY, prefix, vis, sizeLocal, defaultFont,
-					  measure, entt::null, storyBlock);
+					  measure, entt::null, storyBlock, ctx.pose);
 			++placed;
+		}
+		bool hasTab = false;
+		for (const auto& it : line) {
+			if (it.tab) {
+				hasTab = true;
+				break;
+			}
+		}
+		if (hasTab) {
+			float x = ctx.cursorX + indent;
+			size_t i = 0;
+			while (i < line.size()) {
+				if (line[i].tab) {
+					const float from = x - ctx.cursorX;
+					const auto* stop = tabAt(from);
+					const float dest = nextTabX(from);
+					++i;
+					std::string chunk;
+					entt::entity chunkStyle = entt::null;
+					float chunkW = 0.f;
+					while (i < line.size() && !line[i].tab) {
+						if (!chunk.empty()) {
+							chunk += ' ';
+							chunkW += spaceW;
+						}
+						chunk += line[i].text;
+						chunkW += line[i].width;
+						chunkStyle = line[i].style;
+						++i;
+					}
+					if (stop && !stop->leader.empty() && dest > from + 1e-4f) {
+						const float room = dest - from;
+						const float lw = measurePiece(ecs, measure, vis, sizeLocal, defaultFont,
+													  entt::null, stop->leader);
+						if (lw > 1e-4f) {
+							const int n = std::max(0, static_cast<int>(room / lw));
+							std::string fill;
+							fill.reserve(stop->leader.size() * static_cast<size_t>(n));
+							for (int k = 0; k < n; ++k) {
+								fill += stop->leader;
+							}
+							if (!fill.empty()) {
+								placeText(ecs, ctx.page, ctx.cursorX + from, ctx.cursorY, fill, vis,
+										  sizeLocal, defaultFont, measure, entt::null, storyBlock,
+										  ctx.pose);
+								++placed;
+							}
+						}
+					}
+					float tx = ctx.cursorX + dest;
+					const int ta = stop ? stop->alignment : 0;
+					if (ta == 1) {
+						tx -= chunkW * 0.5f;
+					} else if (ta == 2) {
+						tx -= chunkW;
+					} else if (ta == 3) {
+						const std::string on = (stop && !stop->alignOn.empty()) ? stop->alignOn : ".";
+						const auto dot = chunk.find(on);
+						const std::string pre = dot == std::string::npos ? chunk : chunk.substr(0, dot);
+						tx -= measurePiece(ecs, measure, vis, sizeLocal, defaultFont, chunkStyle, pre);
+					}
+					if (!chunk.empty()) {
+						placeText(ecs, ctx.page, tx, ctx.cursorY, chunk, vis, sizeLocal, defaultFont,
+								  measure, chunkStyle, storyBlock, ctx.pose);
+						++placed;
+					}
+					x = tx + chunkW;
+					continue;
+				}
+				placeText(ecs, ctx.page, x, ctx.cursorY, line[i].text, vis, sizeLocal, defaultFont,
+						  measure, line[i].style, storyBlock, ctx.pose);
+				x += line[i].width + spaceW;
+				++placed;
+				++i;
+			}
+			ctx.cursorY += leadLocal;
+			line.clear();
+			firstLine = false;
+			return;
 		}
 		auto glueSpace = [](const std::string& next) {
 			if (next.empty()) {
@@ -1315,7 +1517,7 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 		if (extraGap > 0.f) {
 			for (size_t i = 0; i < line.size(); ++i) {
 				placeText(ecs, ctx.page, x, ctx.cursorY, line[i].text, vis, sizeLocal, defaultFont,
-						  measure, line[i].style, storyBlock);
+						  measure, line[i].style, storyBlock, ctx.pose);
 				x += line[i].width + spaceW + extraGap;
 				++placed;
 			}
@@ -1329,7 +1531,7 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 				const float w =
 					measurePiece(ecs, measure, vis, sizeLocal, defaultFont, accStyle, acc);
 				placeText(ecs, ctx.page, x, ctx.cursorY, acc, vis, sizeLocal, defaultFont, measure,
-						  accStyle, storyBlock);
+						  accStyle, storyBlock, ctx.pose);
 				x += w;
 				++placed;
 				acc.clear();
@@ -1392,11 +1594,17 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 			bool relaxed = false;
 			for (size_t j = i; j < n; ++j) {
 				const auto& a = atoms[begin + j];
-				if (j > i && atoms[begin + j - 1].spaceAfter) {
-					w += desiredSp;
-					++gaps;
+				if (a.tab) {
+					const float lineIndent =
+						((i == 0 && paraStart) ? indentLocal : 0.f) + vis.leftIndent + hang;
+					w = std::max(w, nextTabX(lineIndent + w) - lineIndent);
+				} else {
+					if (j > i && atoms[begin + j - 1].spaceAfter && !atoms[begin + j - 1].tab) {
+						w += desiredSp;
+						++gaps;
+					}
+					w += a.width;
 				}
-				w += a.width;
 				const bool lastL = (j + 1 == n);
 				if (!a.breakAfter && !lastL) {
 					continue;
@@ -1412,7 +1620,10 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 				}
 				float badness;
 				if (overfull) {
-					badness = 5000.f - diff; // emergency: keep composing
+					// Emergency: keep composing. Dearer than any short line (ragged
+					// lines top out near 6400), so a line that can wrap always wraps
+					// and only an unbreakable word runs over.
+					badness = 100000.f - diff;
 				} else if (lastL && !(justifyBody && vis.lastLineAlignment == 3)) {
 					badness = 0.f; // ragged last line is free
 				} else {
@@ -1455,8 +1666,23 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 		line.clear();
 		LineItem item;
 		bool open = false;
+		auto flushItem = [&]() {
+			if (open) {
+				line.push_back(item);
+				item = LineItem{};
+				open = false;
+			}
+		};
 		for (size_t k = ls; k < le; ++k) {
 			const auto& a = atoms[k];
+			if (a.tab) {
+				flushItem();
+				LineItem tab;
+				tab.tab = true;
+				tab.style = a.style;
+				line.push_back(tab);
+				continue;
+			}
 			if (!open) {
 				item.text = a.text;
 				item.style = a.style;
@@ -1472,11 +1698,10 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 					item.text += '-';
 					item.width += a.hyphenW;
 				}
-				line.push_back(item);
-				item = LineItem{};
-				open = false;
+				flushItem();
 			}
 		}
+		flushItem();
 		flushLine(lastOfPara);
 	};
 
@@ -1517,11 +1742,20 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 			int fitNow = static_cast<int>(std::floor(
 				(ctx.contentBottom - ctx.cursorY) / std::max(leadLocal, 0.0001f) + 1e-4f));
 			fitNow = std::max(fitNow, 0);
+			if (fitNow == 0 && ctx.usingFrames && ctx.fixedChain &&
+				ctx.cursorY <= ctx.frameY + ctx.insetT + 1e-4f &&
+				ctx.contentBottom - ctx.cursorY >= sizeLocal * 0.7f) {
+				// A fixed layout's first line sits by its ascent, not its leading:
+				// a short frame still shows a line whose leading is taller than the frame.
+				fitNow = 1;
+			}
 			int emitN = total;
 			bool splitHere = false;
 			if (fitNow < total) {
 				// Keeps: enough lines on both sides of the break, else move on.
-				if (fitNow < std::min(keepFirst, total) && ctx.overflows < 500) {
+				// A fixed chain never moves text to another region, so keeps do not apply.
+				if (!ctx.fixedChain && fitNow < std::min(keepFirst, total) &&
+					ctx.overflows < 500) {
 					const auto beforePage = ctx.page;
 					const float beforeY = ctx.cursorY;
 					ctx.overflow();
@@ -1532,7 +1766,7 @@ void emitWrapped(MEcs& ecs, PlaceCtx& ctx, TextMeasure* measure,
 				}
 				emitN = fitNow;
 				const int carried = total - emitN;
-				if (keepLast > 0 && carried > 0 && carried < keepLast) {
+				if (!ctx.fixedChain && keepLast > 0 && carried > 0 && carried < keepLast) {
 					emitN = std::max(total - keepLast, std::min(keepFirst, total));
 				}
 				if (emitN <= 0) {
@@ -1981,9 +2215,11 @@ int stampChromeFlow(MEcs& ecs, TextMeasure* measure, entt::entity child, entt::e
 					const std::string& title, const std::string& section,
 					entt::entity fallbackFont) {
 	const auto& rect = ecs.getComponent<ecs::CRectangle>(child);
-	glm::vec3 pos{0.f, 0.f, 0.f};
+	Pose2 pose;
 	if (ecs.hasComponent<ecs::CTransform>(child)) {
-		pos = ecs.getComponent<ecs::CTransform>(child).position;
+		const auto& xf = ecs.getComponent<ecs::CTransform>(child);
+		pose.toPage = xf.localMatrix();
+		pose.rot = xf.rotation;
 	}
 	float insetT = 0.f;
 	float insetR = 0.f;
@@ -1996,10 +2232,10 @@ int stampChromeFlow(MEcs& ecs, TextMeasure* measure, entt::entity child, entt::e
 		insetB = tf.insetBottom;
 		insetL = tf.insetLeft;
 	}
-	const float frameX = pos.x + rect.x + insetL;
+	const float frameX = rect.x + insetL;
 	const float frameW = std::max(rect.width - insetL - insetR, 0.001f);
-	const float frameBottom = pos.y + rect.y + rect.height - insetB;
-	float cursorY = pos.y + rect.y + insetT;
+	const float frameBottom = rect.y + rect.height - insetB;
+	float cursorY = rect.y + insetT;
 
 	const std::string unit = sheet.unit.empty() ? "in" : sheet.unit;
 	auto* grid = documentGrid(ecs);
@@ -2058,7 +2294,7 @@ int stampChromeFlow(MEcs& ecs, TextMeasure* measure, entt::entity child, entt::e
 			x += frameW - w;
 		}
 		auto e = placeText(ecs, page, x, cursorY, text, vis, size, fallbackFont, measure,
-						   entt::null, block);
+						   entt::null, block, pose);
 		ecs.addComponent(e, CLayoutMasterItem{1});
 		++made;
 		cursorY += lead + after;
@@ -2121,6 +2357,7 @@ int instantiateMasters(MEcs& ecs, TextMeasure* measure) {
 				// own placement, no synthesized geometry involved.
 				if (ecs.hasComponent<ecs::CRectangle>(child)) {
 					gBakeLayer = defaultMasterLayer(ecs);
+					gBakeOrder = -1;
 					stamped += stampChromeFlow(ecs, measure, child, page, sheet, folio, printed,
 											   pages, title, section, chromeFont);
 				}
@@ -2194,6 +2431,7 @@ int instantiateMasters(MEcs& ecs, TextMeasure* measure) {
 				ecs.addComponent(stamp, ecs.getComponent<CLayoutTextVariable>(child));
 			}
 			gBakeLayer = defaultMasterLayer(ecs);
+			gBakeOrder = -1;
 			attachLayer(ecs, stamp, page);
 			++stamped;
 		}
@@ -2224,6 +2462,7 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 	ensureDefaultGrid(ecs);
 	ensureDocumentLayers(ecs);
 	gBakeLayer = defaultTextLayer(ecs);
+	gBakeOrder = -1;
 	gTableColumn = -1;
 	gTableRow = -1;
 	const auto defaultFont = ensureFontAsset(ecs, opts.defaultFontPath);
@@ -2345,6 +2584,8 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 	};
 
 	for (const auto& job : jobs) {
+		gBakeLayer = defaultTextLayer(ecs);
+		gBakeOrder = -1;
 		ctx.bind(job.page);
 		ctx.bindChain(job.flow);
 		const std::string unit = ctx.spec.unit.empty() ? "in" : ctx.spec.unit;
@@ -2426,8 +2667,9 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 				// page, overflow now. A keep pair — this style keeps next
 				// (headings) or the following style keeps previous (captions)
 				// — also reserves a taste of the following block so neither
-				// is stranded alone at a page edge.
-				{
+				// is stranded alone at a page edge. A fixed chain never moves a
+				// paragraph to another region, so this look-ahead does not apply.
+				if (!ctx.fixedChain) {
 					const float remaining = ctx.contentBottom - ctx.cursorY;
 					const float pageBody =
 						std::max(0.f, ctx.contentBottom - ctx.spec.marginTop);
@@ -2484,7 +2726,7 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 				if (ctx.full(h + gap + captionNeed)) {
 					ctx.overflow();
 				}
-				placeImage(ecs, ctx.page, ctx.cursorX, ctx.cursorY, w, h, img.path, block);
+				placeImage(ecs, ctx.page, ctx.cursorX, ctx.cursorY, w, h, img.path, block, ctx.pose);
 				ctx.cursorY += h + gap;
 				++placed;
 			} else if (ecs.hasComponent<ecs::CStoryTable>(block)) {
@@ -2713,7 +2955,7 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 					return lines;
 				};
 
-				// Numbers set flush right so digits share an edge down the column.
+				// Numbers align on the decimal so 100.98 and 34 share a dot column.
 				auto numericCell = [](const std::string& s) {
 					bool digit = false;
 					for (const char c : s) {
@@ -2728,6 +2970,31 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 					}
 					return digit;
 				};
+				auto decimalPrefix = [](const std::string& s) {
+					const auto dot = s.find('.');
+					return dot == std::string::npos ? s : s.substr(0, dot);
+				};
+				std::vector<float> colDecimal(static_cast<size_t>(cols), 0.f);
+				for (int row = headerRows; row <= maxRow; ++row) {
+					for (const auto* cell : byRow[static_cast<size_t>(row)]) {
+						if (cell->column < 0 || cell->column >= cols) {
+							continue;
+						}
+						for (auto b : cell->blocks) {
+							if (!ecs.hasComponent<ecs::CStoryParagraph>(b)) {
+								continue;
+							}
+							const std::string text = joinRuns(ecs.getComponent<ecs::CStoryParagraph>(b));
+							if (!numericCell(text)) {
+								continue;
+							}
+							const float w = measurePiece(ecs, &measure, cellStyle, sizeLocal, defaultFont,
+														 entt::null, decimalPrefix(text));
+							auto& slot = colDecimal[static_cast<size_t>(cell->column)];
+							slot = std::max(slot, w);
+						}
+					}
+				}
 
 				auto rowHasChip = [&](int row) {
 					if (row < 0 || row > maxRow) {
@@ -2815,7 +3082,8 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 						}
 						applyPaintRgba(ecs, fillPaint, fill);
 						if (fill.a > 0.01f) {
-							placeSwatch(ecs, ctx.page, x, y0, cellW, h, fill, block, fillPaint);
+							placeSwatch(ecs, ctx.page, x, y0, cellW, h, fill, block, fillPaint,
+										ctx.pose);
 							++placed;
 						}
 						x += inset;
@@ -2836,7 +3104,7 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 								}
 								const float cy = y0 + std::max(0.f, (h - chip) * 0.5f);
 								placeSwatch(ecs, ctx.page, x, cy, chip, chip, rgba, block,
-											ch.paint);
+											ch.paint, ctx.pose);
 								x += chip + chipGap;
 								++placed;
 								chips = true;
@@ -2876,16 +3144,22 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 									tx =
 										colLeft(cell->column) + std::max(inset, (cellW - w) * 0.5f);
 								} else if (!header && !chips && numericCell(line)) {
-									const float w = measurePiece(ecs, &measure, style, rowSize,
-																 face, entt::null, line);
-									tx = colLeft(cell->column) + std::max(inset, cellW - inset - w);
+									const float prefixW = measurePiece(ecs, &measure, style, rowSize,
+																	   face, entt::null,
+																	   decimalPrefix(line));
+									const float dec =
+										cell->column >= 0 &&
+												cell->column < static_cast<int>(colDecimal.size())
+											? colDecimal[static_cast<size_t>(cell->column)]
+											: prefixW;
+									tx = colLeft(cell->column) + inset + std::max(0.f, dec - prefixW);
 								}
 								placeText(ecs, ctx.page, tx, textY, line, style, rowSize, face,
-										  &measure, entt::null, block);
+										  &measure, entt::null, block, ctx.pose);
 								++placed;
 							} else if (!chips) {
 								placeText(ecs, ctx.page, x, textY, " ", style, rowSize, face,
-										  &measure, entt::null, block);
+										  &measure, entt::null, block, ctx.pose);
 								++placed;
 							}
 							textY += rowLead;
@@ -2949,6 +3223,7 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 
 	assignAppliedMasters(ecs);
 	placed += instantiateMasters(ecs, &measure);
+	bakeObjectStyles(ecs);
 
 	const int pages = documentPageCount(ecs);
 	spdlog::info("[rigLayout] composed {} text run(s) across {} page(s) from {} flow(s)", placed,

@@ -204,6 +204,20 @@ VarFont::Face* TextMeasure::faceForText(MEcs& ecs, const ecs::CText& text) {
 	return nullptr;
 }
 
+float TextMeasure::ascent(MEcs& ecs, const ecs::CText& text) {
+#if RIGKIT_HAS_VARFONT
+	if (auto* face = faceFor(resolvePath(ecs, text.font))) {
+		const float a = VarFont::CalcAscenderPx(face, text.fontSize);
+		if (a > 0.f) {
+			return a;
+		}
+	}
+#else
+	(void)ecs;
+#endif
+	return text.fontSize * 0.8f;
+}
+
 float TextMeasure::width(MEcs& ecs, const ecs::CText& text) {
 	if (text.text.empty()) {
 		return 0.f;

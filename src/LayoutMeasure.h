@@ -35,6 +35,9 @@ class TextMeasure {
 	/** @brief Advance width of @p text in the same units as `CText::fontSize`. */
 	float width(MEcs& ecs, const ecs::CText& text);
 
+	/** @brief Height of the face's ascender above the baseline, in `CText::fontSize` units. */
+	float ascent(MEcs& ecs, const ecs::CText& text);
+
 	/** @brief Wrap a single run to @p maxWidth (page units). */
 	std::vector<std::string> wrapPlain(MEcs& ecs, const ecs::CText& probe, float maxWidth);
 

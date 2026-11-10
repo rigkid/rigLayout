@@ -1,5 +1,11 @@
 #include "LayoutOps.h"
 
+#include "CColor.h"
+#include "CDrawStyle.h"
+#include "CEllipse.h"
+#include "CLine.h"
+#include "CPath.h"
+#include "CProject.h"
 #include "CRectangle.h"
 #include "CRelationship.h"
 #include "CStory.h"
@@ -272,6 +278,239 @@ void readFacingMargins(const ecs::CPage& page, bool verso, float& top, float& ou
 		inside = page.marginLeft;
 		outside = page.marginRight;
 	}
+}
+
+namespace {
+
+bool acceptsObjectStyle(MEcs& ecs, entt::entity e) {
+	return ecs.hasComponent<ecs::CRectangle>(e) || ecs.hasComponent<ecs::CEllipse>(e) ||
+		   ecs.hasComponent<ecs::CLine>(e) || ecs.hasComponent<ecs::CPath>(e);
+}
+
+std::string pageUnitOf(MEcs& ecs, entt::entity e) {
+	entt::entity cur = e;
+	for (int i = 0; i < 8 && cur != entt::null && ecs.registry().valid(cur); ++i) {
+		if (ecs.hasComponent<ecs::CPage>(cur)) {
+			const auto& unit = ecs.getComponent<ecs::CPage>(cur).unit;
+			if (!unit.empty()) {
+				return unit;
+			}
+			break;
+		}
+		if (!ecs.hasComponent<ecs::CRelationship>(cur)) {
+			break;
+		}
+		const auto parent = ecs.getComponent<ecs::CRelationship>(cur).parent;
+		if (parent == cur) {
+			break;
+		}
+		cur = parent;
+	}
+	for (auto project : ecs.view<ecs::CProject>()) {
+		const auto& unit = ecs.getComponent<ecs::CProject>(project).defaultUnit;
+		if (!unit.empty()) {
+			return unit;
+		}
+	}
+	return "in";
+}
+
+float pointsToPage(const std::string& unit, float pt) {
+	if (unit == "mm") {
+		return pt * (25.4f / 72.f);
+	}
+	if (unit == "in") {
+		return pt / 72.f;
+	}
+	return pt;
+}
+
+float clamp01(float v) { return std::clamp(v, 0.f, 1.f); }
+
+bool colorStillUsed(MEcs& ecs, entt::entity color, entt::entity self) {
+	if (color == entt::null) {
+		return true;
+	}
+	for (auto e : ecs.view<ecs::CPaintFill>()) {
+		if (ecs.getComponent<ecs::CPaintFill>(e).paint == color) {
+			return true;
+		}
+	}
+	for (auto e : ecs.view<ecs::CPaintStroke>()) {
+		if (ecs.getComponent<ecs::CPaintStroke>(e).paint == color) {
+			return true;
+		}
+	}
+	for (auto e : ecs.view<ecs::CLayoutAppliedObjectStyle>()) {
+		if (e == self) {
+			continue;
+		}
+		const auto& applied = ecs.getComponent<ecs::CLayoutAppliedObjectStyle>(e);
+		if (applied.fillPaint == color || applied.strokePaint == color) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void releasePaint(MEcs& ecs, entt::entity object, entt::entity& owned, bool fill) {
+	if (fill) {
+		if (ecs.hasComponent<ecs::CPaintFill>(object)) {
+			ecs.removeComponent<ecs::CPaintFill>(object);
+		}
+	} else if (ecs.hasComponent<ecs::CPaintStroke>(object)) {
+		ecs.removeComponent<ecs::CPaintStroke>(object);
+	}
+	if (owned != entt::null && ecs.registry().valid(owned) && !colorStillUsed(ecs, owned, object)) {
+		ecs.destroyEntity(owned);
+	}
+	owned = entt::null;
+}
+
+entt::entity ensurePaint(MEcs& ecs, entt::entity& slot, const char* name, float r, float g, float b,
+						 bool overprintFill, bool overprintStroke) {
+	if (slot == entt::null || !ecs.registry().valid(slot) || !ecs.hasComponent<ecs::CColor>(slot)) {
+		slot = ecs.createEntity(name);
+		ecs.addComponent(slot, ecs::CColor{});
+	}
+	auto& color = ecs.getComponent<ecs::CColor>(slot);
+	color.model = static_cast<int>(ecs::ColorModel::RGB);
+	color.rgba = {clamp01(r), clamp01(g), clamp01(b), 1.f};
+	color.cmyk = {0.f, 0.f, 0.f, 0.f};
+	color.ink.clear();
+	color.overprintFill = overprintFill;
+	color.overprintStroke = overprintStroke;
+	return slot;
+}
+
+ecs::CDrawStyle::StrokeCap capOf(int v) {
+	if (v == 1) {
+		return ecs::CDrawStyle::StrokeCap::Square;
+	}
+	if (v == 2) {
+		return ecs::CDrawStyle::StrokeCap::Round;
+	}
+	return ecs::CDrawStyle::StrokeCap::Butt;
+}
+
+ecs::CDrawStyle::StrokeJoin joinOf(int v) {
+	if (v == 1) {
+		return ecs::CDrawStyle::StrokeJoin::Bevel;
+	}
+	if (v == 2) {
+		return ecs::CDrawStyle::StrokeJoin::Round;
+	}
+	return ecs::CDrawStyle::StrokeJoin::Miter;
+}
+
+void bakeOneObjectStyle(MEcs& ecs, entt::entity object) {
+	if (!ecs.registry().valid(object) || !ecs.hasComponent<ecs::CLayoutAppliedObjectStyle>(object)) {
+		return;
+	}
+	auto& applied = ecs.getComponent<ecs::CLayoutAppliedObjectStyle>(object);
+	if (applied.style == entt::null || !ecs.registry().valid(applied.style) ||
+		!ecs.hasComponent<ecs::CLayoutObjectStyle>(applied.style)) {
+		return;
+	}
+	const auto& style = ecs.getComponent<ecs::CLayoutObjectStyle>(applied.style);
+	const float k = pointsToPage(pageUnitOf(ecs, object), 1.f);
+
+	ecs::CDrawStyle draw;
+	if (ecs.hasComponent<ecs::CDrawStyle>(object)) {
+		draw = ecs.getComponent<ecs::CDrawStyle>(object);
+	}
+	draw.hasFill = style.fillOn;
+	draw.fillR = clamp01(style.fillR);
+	draw.fillG = clamp01(style.fillG);
+	draw.fillB = clamp01(style.fillB);
+	draw.fillA = 1.f;
+	draw.hasStroke = style.strokeOn;
+	draw.strokeR = clamp01(style.strokeR);
+	draw.strokeG = clamp01(style.strokeG);
+	draw.strokeB = clamp01(style.strokeB);
+	draw.strokeA = 1.f;
+	draw.strokeWidth = std::max(0.f, style.strokePt) * k;
+	draw.strokeCap = capOf(style.strokeCap);
+	draw.strokeJoin = joinOf(style.strokeJoin);
+	draw.dashOffset = style.dashOffsetPt * k;
+	draw.dashPattern.clear();
+	if (style.dashPt > 0.f) {
+		draw.dashPattern.push_back(style.dashPt * k);
+		const float gap = style.gapPt > 0.f ? style.gapPt : style.dashPt;
+		draw.dashPattern.push_back(gap * k);
+	}
+	if (ecs.hasComponent<ecs::CDrawStyle>(object)) {
+		ecs.getComponent<ecs::CDrawStyle>(object) = draw;
+	} else {
+		ecs.addComponent(object, draw);
+	}
+
+	if (style.fillOn && style.fillOverprint) {
+		const auto paint = ensurePaint(ecs, applied.fillPaint, "object-fill", style.fillR, style.fillG,
+										style.fillB, true, false);
+		ecs::CPaintFill fill;
+		fill.paint = paint;
+		if (ecs.hasComponent<ecs::CPaintFill>(object)) {
+			ecs.getComponent<ecs::CPaintFill>(object) = fill;
+		} else {
+			ecs.addComponent(object, fill);
+		}
+	} else {
+		releasePaint(ecs, object, applied.fillPaint, true);
+	}
+
+	if (style.strokeOn && style.strokeOverprint) {
+		const auto paint = ensurePaint(ecs, applied.strokePaint, "object-stroke", style.strokeR,
+										style.strokeG, style.strokeB, false, true);
+		ecs::CPaintStroke stroke;
+		stroke.paint = paint;
+		stroke.width = draw.strokeWidth;
+		if (ecs.hasComponent<ecs::CPaintStroke>(object)) {
+			ecs.getComponent<ecs::CPaintStroke>(object) = stroke;
+		} else {
+			ecs.addComponent(object, stroke);
+		}
+	} else {
+		releasePaint(ecs, object, applied.strokePaint, false);
+	}
+}
+
+} // namespace
+
+void bakeObjectStyles(MEcs& ecs) {
+	std::vector<entt::entity> objects;
+	for (auto e : ecs.view<ecs::CLayoutAppliedObjectStyle>()) {
+		objects.push_back(e);
+	}
+	for (auto e : objects) {
+		bakeOneObjectStyle(ecs, e);
+	}
+}
+
+bool assignObjectStyle(MEcs& ecs, entt::entity object, entt::entity style) {
+	if (!acceptsObjectStyle(ecs, object) || style == entt::null || !ecs.registry().valid(style) ||
+		!ecs.hasComponent<ecs::CLayoutObjectStyle>(style)) {
+		return false;
+	}
+	ecs::CLayoutAppliedObjectStyle applied;
+	if (ecs.hasComponent<ecs::CLayoutAppliedObjectStyle>(object)) {
+		applied = ecs.getComponent<ecs::CLayoutAppliedObjectStyle>(object);
+	}
+	applied.style = style;
+	if (ecs.hasComponent<ecs::CLayoutAppliedObjectStyle>(object)) {
+		ecs.getComponent<ecs::CLayoutAppliedObjectStyle>(object) = applied;
+	} else {
+		ecs.addComponent(object, applied);
+	}
+	bakeOneObjectStyle(ecs, object);
+	return true;
+}
+
+void clearObjectStyle(MEcs& ecs, entt::entity object) {
+	if (!ecs.registry().valid(object) || !ecs.hasComponent<ecs::CLayoutAppliedObjectStyle>(object)) {
+		return;
+	}
+	ecs.removeComponent<ecs::CLayoutAppliedObjectStyle>(object);
 }
 
 } // namespace layout
