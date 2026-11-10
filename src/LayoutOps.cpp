@@ -15,7 +15,7 @@
 #include "LayoutLayers.h"
 #include "LayoutMeasure.h"
 #include "ecs/MEcs.h"
-#include "ecs/components/CGuide.h"
+#include "CGuide.h"
 
 #include <algorithm>
 #include <cmath>
