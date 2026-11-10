@@ -36,8 +36,9 @@
 #include "packs/rigImGui/src/rigImGui.h"
 #include "packs/rigLayout/src/rigLayout.h"
 #include "packs/rigLayoutComponent/src/rigLayoutComponent.h"
-#include "packs/rigPdf/src/rigPdf.h"
+#include "packs/rigPdfWrite/src/rigPdfWrite.h"
 #include "packs/rigProject/src/rigProject.h"
+#include "packs/rigProjectComponent/src/rigProjectComponent.h"
 #include "packs/rigStoryComponent/src/rigStoryComponent.h"
 #include "packs/rigSystems/src/rigSystems.h"
 
@@ -97,12 +98,13 @@ void LayoutApp::setup() {
 	}
 	packs->registerPack<rigkit::rigComponent>();
 	packs->registerPack<rigkit::rigSystems>();
+	packs->registerPack<rigkit::rigProjectComponent>();
 	packs->registerPack<rigkit::rigProject>();
 	packs->registerPack<rigkit::rigColorspace>();
 	packs->registerPack<rigkit::rigStoryComponent>();
 	packs->registerPack<rigkit::rigLayoutComponent>();
 	packs->registerPack<rigkit::rigLayout>();
-	packs->registerPack<rigkit::rigPdf>();
+	packs->registerPack<rigkit::rigPdfWrite>();
 	packs->registerPack<rigkit::rigImGui>();
 	packs->initAll();
 	packs->setupAll();
@@ -290,7 +292,7 @@ void LayoutApp::buildFolio() {
 
 void LayoutApp::writePdf() {
 	auto* packs = m_engine->getPackManager();
-	auto pdf = packs ? packs->getPack<rigkit::rigPdf>() : nullptr;
+	auto pdf = packs ? packs->getPack<rigkit::rigPdfWrite>() : nullptr;
 	if (!pdf) {
 		return;
 	}

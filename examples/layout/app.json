@@ -7,12 +7,13 @@
   "dependencies": [
     { "name": "rigComponent", "url": "https://github.com/rigkid/rigComponent.git", "ref": "main" },
     { "name": "rigSystems", "url": "https://github.com/rigkid/rigSystems.git", "ref": "main" },
+    { "name": "rigProjectComponent", "url": "https://github.com/rigkid/rigProjectComponent.git", "ref": "main" },
     { "name": "rigProject", "url": "https://github.com/rigkid/rigProject.git", "ref": "main" },
     { "name": "rigColorspace", "url": "https://github.com/rigkid/rigColorspace.git", "ref": "main" },
     { "name": "rigStoryComponent", "url": "https://github.com/rigkid/rigStoryComponent.git", "ref": "main" },
     { "name": "rigLayoutComponent", "url": "https://github.com/rigkid/rigLayoutComponent.git", "ref": "main" },
     { "name": "rigLayout", "url": "https://github.com/rigkid/rigLayout.git", "ref": "main" },
-    { "name": "rigPdf", "url": "https://github.com/rigkid/rigPdf.git", "ref": "main" },
+    { "name": "rigPdfWrite", "url": "https://github.com/rigkid/rigPdfWrite.git", "ref": "main" },
     { "name": "rigImGui", "url": "https://github.com/rigkid/rigImGui.git", "ref": "main" }
   ]
 }
