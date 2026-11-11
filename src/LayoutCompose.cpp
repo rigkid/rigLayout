@@ -1982,11 +1982,14 @@ float estimateSectionHeight(MEcs& ecs, TextMeasure* measure, const PlaceCtx& ctx
 void ensureDefaultStylesheet(MEcs& ecs, const ComposeOptions& opts) {
 	fillStoryStyleNames(ecs);
 	const auto font = ensureFontAsset(ecs, opts.defaultFontPath);
+	const auto mono =
+		ensureFontAsset(ecs, !opts.monoFontPath.empty() ? opts.monoFontPath : opts.defaultFontPath);
 
 	static const StyleSpec kSpecs[] = {
 		{"Paragraph", 10.f, 13.f, 0.f, 6.f, 0},		{"Title", 22.f, 26.f, 0.f, 10.f, 1},
 		{"Subtitle", 12.f, 16.f, 0.f, 8.f, 1},		{"Heading", 14.f, 18.f, 10.f, 6.f, 1},
 		{"Numbered List", 10.f, 13.f, 0.f, 4.f, 0}, {"Note", 11.f, 15.f, 0.f, 8.f, 0},
+		{"Code", 8.5f, 11.f, 4.f, 8.f, 0},
 	};
 
 	// Hyphenation is a book-wide voice: freshly derived styles follow the
@@ -2004,11 +2007,12 @@ void ensureDefaultStylesheet(MEcs& ecs, const ComposeOptions& opts) {
 		if (story == entt::null || layoutStyleForStory(ecs, story) != entt::null) {
 			continue;
 		}
+		const bool code = std::string(spec.storyName) == "Code";
 		auto e = ecs.createEntity(std::string("layout-") + spec.storyName);
 		ecs::CLayoutParagraphStyle s;
 		s.name = spec.storyName;
 		s.storyStyle = story;
-		s.font = font;
+		s.font = code ? mono : font;
 		s.fontSize = spec.fontSize;
 		s.leading = spec.leading;
 		s.spaceBefore = spec.spaceBefore;
@@ -2016,8 +2020,9 @@ void ensureDefaultStylesheet(MEcs& ecs, const ComposeOptions& opts) {
 		s.alignment = spec.alignment;
 		s.lastLineAlignment = spec.alignment;
 		s.firstLineIndent = 0.f;
+		s.leftIndent = code ? 8.f : 0.f;
 		s.rgba = {0.05f, 0.05f, 0.08f, 1.f};
-		s.hyphenate = baseHyphenate();
+		s.hyphenate = code ? false : baseHyphenate();
 		ecs.addComponent(e, s);
 	}
 
@@ -2060,22 +2065,32 @@ void ensureDefaultStylesheet(MEcs& ecs, const ComposeOptions& opts) {
 		const auto story = findStoryStyleByName(ecs, "Paragraph");
 		return layoutStyleForStory(ecs, story);
 	}();
+	auto looksMono = [](const std::string& key) {
+		return key == "code" || key.find("source code") != std::string::npos ||
+			   key.find("verbatim") != std::string::npos ||
+			   key.find("preformatted") != std::string::npos ||
+			   (key.size() >= 3 && key.compare(key.size() - 3, 3, "tok") == 0);
+	};
+
 	for (auto story : ecs.view<ecs::CStoryParagraphStyle>()) {
 		if (layoutStyleForStory(ecs, story) != entt::null) {
 			continue;
 		}
 		const auto& ident = ecs.getComponent<ecs::CStoryParagraphStyle>(story);
+		const std::string key = lower(ident.name);
+		const bool code = looksMono(key);
 		auto e = ecs.createEntity(std::string("layout-") + ident.name);
 		ecs::CLayoutParagraphStyle s;
 		s.name = ident.name;
 		s.storyStyle = story;
 		s.basedOn = paraLayout;
-		s.font = font;
-		s.fontSize = 10.f;
-		s.leading = 13.f;
+		s.font = code ? mono : font;
+		s.fontSize = code ? 8.5f : 10.f;
+		s.leading = code ? 11.f : 13.f;
 		s.spaceAfter = 6.f;
+		s.leftIndent = code ? 8.f : 0.f;
 		s.rgba = {0.05f, 0.05f, 0.08f, 1.f};
-		s.hyphenate = baseHyphenate();
+		s.hyphenate = code ? false : baseHyphenate();
 		ecs.addComponent(e, s);
 	}
 	for (auto story : ecs.view<ecs::CStoryCharacterStyle>()) {
@@ -2088,7 +2103,7 @@ void ensureDefaultStylesheet(MEcs& ecs, const ComposeOptions& opts) {
 		ecs::CLayoutCharacterStyle s;
 		s.name = ident.name;
 		s.storyStyle = story;
-		s.font = font;
+		s.font = looksMono(key) ? mono : font;
 		s.italic =
 			key.find("italic") != std::string::npos || key.find("emphasis") != std::string::npos;
 		s.bold = key.find("bold") != std::string::npos || key.find("strong") != std::string::npos;

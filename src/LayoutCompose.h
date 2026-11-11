@@ -25,6 +25,7 @@ struct ComposeOptions {
 	std::string boldFontPath;		///< Face used when a character style sets bold
 	std::string italicFontPath;		///< Face used when a character style sets italic
 	std::string boldItalicFontPath; ///< Face used when a character style sets both
+	std::string monoFontPath;		///< Face for Code / Verbatim (fenced blocks, inline code)
 	std::string hyphenationDic;		///< Liang pattern file (libhyphen .dic). Empty = try
 									///< data/hyph/hyph_en_US.dic next to the app.
 	bool clearPreviousBake = true;
@@ -35,8 +36,9 @@ struct ComposeOptions {
 /**
  * @brief Ensure default visual styles exist for common story style names.
  * @details Creates layout paragraph/character style entities for the house
- * names (Paragraph, Title, Heading, ..., Italic, Bold) and any other story
+ * names (Paragraph, Title, Heading, Code, ..., Italic, Bold) and any other story
  * styles the document brought in. Unmapped incoming styles inherit Paragraph.
+ * Code / Verbatim use @p opts.monoFontPath when set.
  */
 void ensureDefaultStylesheet(MEcs& ecs, const ComposeOptions& opts);
 
