@@ -51,6 +51,19 @@ void collectSnapTargets(MEcs& ecs, entt::entity page, std::vector<float>& xs,
 	ys.push_back(sheet.height);
 	ys.push_back(sheet.marginTop);
 	ys.push_back(sheet.height - sheet.marginBottom);
+	// Bleed edges sit outside the trim: negative offsets and width/height plus bleed.
+	if (sheet.bleedLeft > 0.f) {
+		xs.push_back(-sheet.bleedLeft);
+	}
+	if (sheet.bleedRight > 0.f) {
+		xs.push_back(sheet.width + sheet.bleedRight);
+	}
+	if (sheet.bleedTop > 0.f) {
+		ys.push_back(-sheet.bleedTop);
+	}
+	if (sheet.bleedBottom > 0.f) {
+		ys.push_back(sheet.height + sheet.bleedBottom);
+	}
 	if (const auto* grid = findLayoutGrid(ecs)) {
 		const int cols = std::max(1, grid->columns);
 		const float inner = std::max(0.f, sheet.width - sheet.marginLeft - sheet.marginRight);
@@ -585,6 +598,30 @@ void fitFrameToImageContent(MEcs& ecs, entt::entity e, float imagePxW, float ima
 		ecs.getComponent<ecs::CImageFit>(e) = f;
 	} else {
 		ecs.addComponent(e, f);
+	}
+}
+
+void fillFrameToBleed(MEcs& ecs, entt::entity frame, entt::entity page) {
+	if (frame == entt::null || !ecs.registry().valid(frame) ||
+		!ecs.hasComponent<ecs::CRectangle>(frame) || page == entt::null ||
+		!ecs.registry().valid(page) || !ecs.hasComponent<ecs::CPage>(page)) {
+		return;
+	}
+	const auto& sheet = ecs.getComponent<ecs::CPage>(page);
+	auto& rect = ecs.getComponent<ecs::CRectangle>(frame);
+	rect.width = sheet.width + sheet.bleedLeft + sheet.bleedRight;
+	rect.height = sheet.height + sheet.bleedTop + sheet.bleedBottom;
+	// Same split as createTextFrame: the transform owns the origin, the rectangle starts at 0.
+	rect.x = 0.f;
+	rect.y = 0.f;
+	if (ecs.hasComponent<ecs::CTransform>(frame)) {
+		auto& xf = ecs.getComponent<ecs::CTransform>(frame);
+		xf.position.x = -sheet.bleedLeft;
+		xf.position.y = -sheet.bleedTop;
+		xf.euler.z = 0.f;
+	} else {
+		rect.x = -sheet.bleedLeft;
+		rect.y = -sheet.bleedTop;
 	}
 }
 

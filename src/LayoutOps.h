@@ -69,6 +69,15 @@ void centerImageContent(MEcs& ecs, entt::entity e);
 void fitFrameToImageContent(MEcs& ecs, entt::entity e, float imagePxW, float imagePxH,
 							float pxPerLocal);
 
+/**
+ * @brief Size @p frame to the page trim plus bleed and move it so it covers that box.
+ * @details Writes `CRectangle` width / height and the origin (transform position when the
+ * frame has one, else the rectangle x / y) in page units, and clears rotation. Does not
+ * change image fit, and does not account for the inside edge of a facing spread. No-op when
+ * @p frame has no rectangle or @p page is not a page.
+ */
+void fillFrameToBleed(MEcs& ecs, entt::entity frame, entt::entity page);
+
 /** @brief Non-master document pages sorted by `CPage::index`. */
 std::vector<entt::entity> documentPagesSorted(MEcs& ecs);
 
