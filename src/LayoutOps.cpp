@@ -1,10 +1,13 @@
 #include "LayoutOps.h"
 
+#include "ecs/MEcs.h"
 #include "CAssetRef.h"
 #include "CColor.h"
 #include "CDrawStyle.h"
 #include "CEllipse.h"
+#include "CGuide.h"
 #include "CImageFit.h"
+#include "CLayer.h"
 #include "CLine.h"
 #include "CPath.h"
 #include "CProject.h"
@@ -16,8 +19,8 @@
 #include "LayoutCompose.h"
 #include "LayoutLayers.h"
 #include "LayoutMeasure.h"
-#include "ecs/MEcs.h"
-#include "CGuide.h"
+
+#include <string>
 
 #include <algorithm>
 #include <cmath>
@@ -32,7 +35,8 @@ const ecs::CLayoutGrid* findLayoutGrid(MEcs& ecs) {
 	return nullptr;
 }
 
-void collectSnapTargets(MEcs& ecs, entt::entity page, std::vector<float>& xs, std::vector<float>& ys) {
+void collectSnapTargets(MEcs& ecs, entt::entity page, std::vector<float>& xs,
+						std::vector<float>& ys) {
 	xs.clear();
 	ys.clear();
 	if (page == entt::null || !ecs.hasComponent<ecs::CPage>(page)) {
@@ -50,7 +54,8 @@ void collectSnapTargets(MEcs& ecs, entt::entity page, std::vector<float>& xs, st
 	if (const auto* grid = findLayoutGrid(ecs)) {
 		const int cols = std::max(1, grid->columns);
 		const float inner = std::max(0.f, sheet.width - sheet.marginLeft - sheet.marginRight);
-		const float gutter = (sheet.unit == "mm") ? grid->gutter * 25.4f / 72.f : grid->gutter / 72.f;
+		const float gutter =
+			(sheet.unit == "mm") ? grid->gutter * 25.4f / 72.f : grid->gutter / 72.f;
 		const float gutters = gutter * static_cast<float>(cols - 1);
 		const float colW = std::max(0.001f, (inner - gutters) / static_cast<float>(cols));
 		float x = sheet.marginLeft;
@@ -218,8 +223,8 @@ void applyMasterToPageRange(MEcs& ecs, entt::entity master, int fromIdx, int toI
 	instantiateMasters(ecs, &measure);
 }
 
-entt::entity insertStoryTable(MEcs& ecs, int rows, int cols, int headerRows, entt::entity afterBlock,
-							  entt::entity page) {
+entt::entity insertStoryTable(MEcs& ecs, int rows, int cols, int headerRows,
+							  entt::entity afterBlock, entt::entity page) {
 	auto flow = firstStoryFlow(ecs);
 	if (flow == entt::null) {
 		flow = ecs.createEntity("story");
@@ -269,8 +274,8 @@ void applyFacingMargins(ecs::CPage& page, float top, float outside, float bottom
 	}
 }
 
-void readFacingMargins(const ecs::CPage& page, bool verso, float& top, float& outside, float& bottom,
-					   float& inside) {
+void readFacingMargins(const ecs::CPage& page, bool verso, float& top, float& outside,
+					   float& bottom, float& inside) {
 	top = page.marginTop;
 	bottom = page.marginBottom;
 	if (verso) {
@@ -327,7 +332,9 @@ float pointsToPage(const std::string& unit, float pt) {
 	return pt;
 }
 
-float clamp01(float v) { return std::clamp(v, 0.f, 1.f); }
+float clamp01(float v) {
+	return std::clamp(v, 0.f, 1.f);
+}
 
 bool colorStillUsed(MEcs& ecs, entt::entity color, entt::entity self) {
 	if (color == entt::null) {
@@ -406,7 +413,8 @@ ecs::CDrawStyle::StrokeJoin joinOf(int v) {
 }
 
 void bakeOneObjectStyle(MEcs& ecs, entt::entity object) {
-	if (!ecs.registry().valid(object) || !ecs.hasComponent<ecs::CLayoutAppliedObjectStyle>(object)) {
+	if (!ecs.registry().valid(object) ||
+		!ecs.hasComponent<ecs::CLayoutAppliedObjectStyle>(object)) {
 		return;
 	}
 	auto& applied = ecs.getComponent<ecs::CLayoutAppliedObjectStyle>(object);
@@ -448,8 +456,8 @@ void bakeOneObjectStyle(MEcs& ecs, entt::entity object) {
 	}
 
 	if (style.fillOn && style.fillOverprint) {
-		const auto paint = ensurePaint(ecs, applied.fillPaint, "object-fill", style.fillR, style.fillG,
-										style.fillB, true, false);
+		const auto paint = ensurePaint(ecs, applied.fillPaint, "object-fill", style.fillR,
+									   style.fillG, style.fillB, true, false);
 		ecs::CPaintFill fill;
 		fill.paint = paint;
 		if (ecs.hasComponent<ecs::CPaintFill>(object)) {
@@ -463,7 +471,7 @@ void bakeOneObjectStyle(MEcs& ecs, entt::entity object) {
 
 	if (style.strokeOn && style.strokeOverprint) {
 		const auto paint = ensurePaint(ecs, applied.strokePaint, "object-stroke", style.strokeR,
-										style.strokeG, style.strokeB, false, true);
+									   style.strokeG, style.strokeB, false, true);
 		ecs::CPaintStroke stroke;
 		stroke.paint = paint;
 		stroke.width = draw.strokeWidth;
@@ -509,7 +517,8 @@ bool assignObjectStyle(MEcs& ecs, entt::entity object, entt::entity style) {
 }
 
 void clearObjectStyle(MEcs& ecs, entt::entity object) {
-	if (!ecs.registry().valid(object) || !ecs.hasComponent<ecs::CLayoutAppliedObjectStyle>(object)) {
+	if (!ecs.registry().valid(object) ||
+		!ecs.hasComponent<ecs::CLayoutAppliedObjectStyle>(object)) {
 		return;
 	}
 	ecs.removeComponent<ecs::CLayoutAppliedObjectStyle>(object);
@@ -583,6 +592,233 @@ void fitFrameToImageContent(MEcs& ecs, entt::entity e, float imagePxW, float ima
 		ecs.getComponent<ecs::CImageFit>(e) = f;
 	} else {
 		ecs.addComponent(e, f);
+	}
+}
+
+std::vector<entt::entity> documentPagesSorted(MEcs& ecs) {
+	std::vector<entt::entity> pages;
+	for (auto e : ecs.view<ecs::CPage>()) {
+		if (!ecs.hasComponent<ecs::CLayoutMaster>(e)) {
+			pages.push_back(e);
+		}
+	}
+	std::sort(pages.begin(), pages.end(), [&](entt::entity a, entt::entity b) {
+		return ecs.getComponent<ecs::CPage>(a).index < ecs.getComponent<ecs::CPage>(b).index;
+	});
+	return pages;
+}
+
+int documentPageFolio(const ecs::CPage& page) {
+	try {
+		const int n = std::stoi(page.name);
+		if (n > 0) {
+			return n;
+		}
+	} catch (...) {
+	}
+	return page.index + 1;
+}
+
+namespace {
+
+bool isBakeOrStamp(MEcs& ecs, entt::entity e) {
+	return ecs.hasComponent<CLayoutBake>(e) || ecs.hasComponent<CLayoutMasterItem>(e);
+}
+
+void bumpIndicesFrom(MEcs& ecs, int fromIndex, int delta) {
+	if (delta == 0) {
+		return;
+	}
+	auto pages = documentPagesSorted(ecs);
+	if (delta > 0) {
+		for (int i = static_cast<int>(pages.size()) - 1; i >= fromIndex; --i) {
+			if (i < 0) {
+				continue;
+			}
+			auto& page = ecs.getComponent<ecs::CPage>(pages[static_cast<size_t>(i)]);
+			const int oldFolio = documentPageFolio(page);
+			const bool oldVerso = (oldFolio % 2) == 0;
+			page.index += delta;
+			if (page.name == std::to_string(oldFolio)) {
+				page.name = std::to_string(oldFolio + delta);
+			}
+			const bool verso = (documentPageFolio(page) % 2) == 0;
+			if (verso != oldVerso) {
+				std::swap(page.marginLeft, page.marginRight);
+			}
+		}
+	} else {
+		for (int i = fromIndex; i < static_cast<int>(pages.size()); ++i) {
+			auto& page = ecs.getComponent<ecs::CPage>(pages[static_cast<size_t>(i)]);
+			const int oldFolio = documentPageFolio(page);
+			const bool oldVerso = (oldFolio % 2) == 0;
+			page.index += delta;
+			if (page.name == std::to_string(oldFolio)) {
+				page.name = std::to_string(oldFolio + delta);
+			}
+			const bool verso = (documentPageFolio(page) % 2) == 0;
+			if (verso != oldVerso) {
+				std::swap(page.marginLeft, page.marginRight);
+			}
+		}
+	}
+}
+
+template <typename T> void copyComp(MEcs& ecs, entt::entity src, entt::entity dst) {
+	if (ecs.hasComponent<T>(src)) {
+		ecs.addComponent(dst, ecs.getComponent<T>(src));
+	}
+}
+
+void clonePageItems(MEcs& ecs, entt::entity srcPage, entt::entity dstPage) {
+	std::vector<entt::entity> kids;
+	for (auto e : ecs.view<ecs::CRelationship>()) {
+		if (ecs.getComponent<ecs::CRelationship>(e).parent != srcPage) {
+			continue;
+		}
+		if (isBakeOrStamp(ecs, e)) {
+			continue;
+		}
+		kids.push_back(e);
+	}
+	for (auto src : kids) {
+		auto dst = ecs.createEntity(ecs.entityName(src));
+		ecs.addComponent(dst, ecs::CRelationship{dstPage});
+		copyComp<ecs::CTransform>(ecs, src, dst);
+		copyComp<ecs::CRectangle>(ecs, src, dst);
+		copyComp<ecs::CEllipse>(ecs, src, dst);
+		copyComp<ecs::CLine>(ecs, src, dst);
+		copyComp<ecs::CPath>(ecs, src, dst);
+		copyComp<ecs::CDrawStyle>(ecs, src, dst);
+		copyComp<ecs::CText>(ecs, src, dst);
+		copyComp<ecs::CTextFrame>(ecs, src, dst);
+		copyComp<ecs::CGuide>(ecs, src, dst);
+		copyComp<ecs::CAssetRef>(ecs, src, dst);
+		copyComp<ecs::CImageFit>(ecs, src, dst);
+		copyComp<ecs::CLayerRef>(ecs, src, dst);
+		copyComp<ecs::CLayer>(ecs, src, dst);
+	}
+}
+
+} // namespace
+
+entt::entity insertBlankDocumentPage(MEcs& ecs, int atIndex, const ecs::CPage& shell,
+									 entt::entity appliedMaster) {
+	auto pages = documentPagesSorted(ecs);
+	atIndex = std::clamp(atIndex, 0, static_cast<int>(pages.size()));
+	bumpIndicesFrom(ecs, atIndex, 1);
+
+	ecs::CPage box = shell;
+	box.index = atIndex;
+	const int folio = atIndex + 1;
+	box.name = std::to_string(folio);
+
+	auto e = ecs.createEntity("page-" + std::to_string(box.index));
+	ecs.addComponent(e, box);
+	ecs.addComponent(e, ecs::CTransform{});
+	if (appliedMaster != entt::null) {
+		ecs.addComponent(e, ecs::CLayoutAppliedMaster{appliedMaster});
+	}
+	return e;
+}
+
+void destroyDocumentPage(MEcs& ecs, entt::entity page) {
+	if (page == entt::null || !ecs.registry().valid(page) || !ecs.hasComponent<ecs::CPage>(page) ||
+		ecs.hasComponent<ecs::CLayoutMaster>(page)) {
+		return;
+	}
+	std::vector<entt::entity> kids;
+	for (auto e : ecs.view<ecs::CRelationship>()) {
+		if (ecs.getComponent<ecs::CRelationship>(e).parent == page) {
+			kids.push_back(e);
+		}
+	}
+	for (auto e : kids) {
+		if (ecs.registry().valid(e)) {
+			ecs.destroyEntity(e);
+		}
+	}
+	ecs.destroyEntity(page);
+}
+
+int deleteDocumentPages(MEcs& ecs, const std::vector<int>& indices) {
+	auto pages = documentPagesSorted(ecs);
+	std::vector<int> ordered = indices;
+	std::sort(ordered.begin(), ordered.end());
+	ordered.erase(std::unique(ordered.begin(), ordered.end()), ordered.end());
+	int removed = 0;
+	for (int i = static_cast<int>(ordered.size()) - 1; i >= 0; --i) {
+		const int idx = ordered[static_cast<size_t>(i)];
+		if (idx < 0 || idx >= static_cast<int>(pages.size())) {
+			continue;
+		}
+		destroyDocumentPage(ecs, pages[static_cast<size_t>(idx)]);
+		++removed;
+	}
+	pages = documentPagesSorted(ecs);
+	for (int i = 0; i < static_cast<int>(pages.size()); ++i) {
+		auto& page = ecs.getComponent<ecs::CPage>(pages[static_cast<size_t>(i)]);
+		const int oldFolio = documentPageFolio(page);
+		const bool oldVerso = (oldFolio % 2) == 0;
+		page.index = i;
+		if (page.name == std::to_string(oldFolio)) {
+			page.name = std::to_string(i + 1);
+		}
+		const bool verso = (documentPageFolio(page) % 2) == 0;
+		if (verso != oldVerso) {
+			std::swap(page.marginLeft, page.marginRight);
+		}
+	}
+	return removed;
+}
+
+entt::entity duplicateDocumentPage(MEcs& ecs, int srcIndex, int destIndex) {
+	auto pages = documentPagesSorted(ecs);
+	if (srcIndex < 0 || srcIndex >= static_cast<int>(pages.size())) {
+		return entt::null;
+	}
+	const auto src = pages[static_cast<size_t>(srcIndex)];
+	ecs::CPage shell = ecs.getComponent<ecs::CPage>(src);
+	entt::entity master = entt::null;
+	if (ecs.hasComponent<ecs::CLayoutAppliedMaster>(src)) {
+		master = ecs.getComponent<ecs::CLayoutAppliedMaster>(src).master;
+	}
+	const auto dst = insertBlankDocumentPage(ecs, destIndex, shell, master);
+	if (dst == entt::null) {
+		return entt::null;
+	}
+	if (ecs.hasComponent<ecs::CLayoutSection>(src)) {
+		ecs.addComponent(dst, ecs.getComponent<ecs::CLayoutSection>(src));
+	}
+	clonePageItems(ecs, src, dst);
+	return dst;
+}
+
+void moveDocumentPage(MEcs& ecs, int fromIndex, int toIndex) {
+	auto pages = documentPagesSorted(ecs);
+	const int n = static_cast<int>(pages.size());
+	if (n <= 1 || fromIndex < 0 || fromIndex >= n) {
+		return;
+	}
+	toIndex = std::clamp(toIndex, 0, n - 1);
+	if (fromIndex == toIndex) {
+		return;
+	}
+	auto moving = pages[static_cast<size_t>(fromIndex)];
+	pages.erase(pages.begin() + fromIndex);
+	pages.insert(pages.begin() + toIndex, moving);
+	for (int i = 0; i < static_cast<int>(pages.size()); ++i) {
+		auto& page = ecs.getComponent<ecs::CPage>(pages[static_cast<size_t>(i)]);
+		const int oldFolio = documentPageFolio(page);
+		const bool oldVerso = (oldFolio % 2) == 0;
+		page.index = i;
+		if (page.name == std::to_string(oldFolio)) {
+			page.name = std::to_string(i + 1);
+		}
+		const bool verso = (documentPageFolio(page) % 2) == 0;
+		if (verso != oldVerso) {
+			std::swap(page.marginLeft, page.marginRight);
+		}
 	}
 }
 

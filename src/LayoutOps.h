@@ -20,7 +20,8 @@ class MEcs;
 namespace layout {
 
 const ecs::CLayoutGrid* findLayoutGrid(MEcs& ecs);
-void collectSnapTargets(MEcs& ecs, entt::entity page, std::vector<float>& xs, std::vector<float>& ys);
+void collectSnapTargets(MEcs& ecs, entt::entity page, std::vector<float>& xs,
+						std::vector<float>& ys);
 float snapScalar(float v, const std::vector<float>& targets, float radius);
 
 entt::entity createTextFrame(MEcs& ecs, entt::entity page, float x, float y, float w, float h,
@@ -62,6 +63,45 @@ void centerImageContent(MEcs& ecs, entt::entity e);
  */
 void fitFrameToImageContent(MEcs& ecs, entt::entity e, float imagePxW, float imagePxH,
 							float pxPerLocal);
+
+/** @brief Non-master document pages sorted by `CPage::index`. */
+std::vector<entt::entity> documentPagesSorted(MEcs& ecs);
+
+/**
+ * @brief Printed folio for a page: positive integer `name`, else `index + 1`.
+ */
+int documentPageFolio(const ecs::CPage& page);
+
+/**
+ * @brief Insert a blank document page at @p atIndex (0-based among document pages).
+ * @details Bumps later indices and auto folio names; flips facing margins on parity
+ * change. @p shell supplies trim/bleed/margins (index/name overwritten). Optional
+ * @p appliedMaster attaches `CLayoutAppliedMaster` when non-null.
+ */
+entt::entity insertBlankDocumentPage(MEcs& ecs, int atIndex, const ecs::CPage& shell,
+									 entt::entity appliedMaster = entt::null);
+
+/**
+ * @brief Destroy @p page and its non-bake children (master stamps stay regenerable).
+ */
+void destroyDocumentPage(MEcs& ecs, entt::entity page);
+
+/**
+ * @brief Delete document pages by sorted index; renumbers survivors.
+ * @return Number of pages removed.
+ */
+int deleteDocumentPages(MEcs& ecs, const std::vector<int>& indices);
+
+/**
+ * @brief Deep-copy page @p srcIndex to @p destIndex (blank insert + item clone).
+ * @details Skips bake/master-stamp children; call `instantiateMasters` after.
+ */
+entt::entity duplicateDocumentPage(MEcs& ecs, int srcIndex, int destIndex);
+
+/**
+ * @brief Move one document page from @p fromIndex to @p toIndex (0-based).
+ */
+void moveDocumentPage(MEcs& ecs, int fromIndex, int toIndex);
 
 } // namespace layout
 } // namespace rigkit
