@@ -1,8 +1,10 @@
 #include "LayoutOps.h"
 
+#include "CAssetRef.h"
 #include "CColor.h"
 #include "CDrawStyle.h"
 #include "CEllipse.h"
+#include "CImageFit.h"
 #include "CLine.h"
 #include "CPath.h"
 #include "CProject.h"
@@ -511,6 +513,77 @@ void clearObjectStyle(MEcs& ecs, entt::entity object) {
 		return;
 	}
 	ecs.removeComponent<ecs::CLayoutAppliedObjectStyle>(object);
+}
+
+bool isImageFrame(MEcs& ecs, entt::entity e) {
+	if (e == entt::null || !ecs.registry().valid(e) || !ecs.hasComponent<ecs::CRectangle>(e) ||
+		!ecs.hasComponent<ecs::CAssetRef>(e)) {
+		return false;
+	}
+	const auto& ref = ecs.getComponent<ecs::CAssetRef>(e);
+	return ref.kind == ecs::CAssetRef::Kind::Image && !ref.path.empty();
+}
+
+void setImageFit(MEcs& ecs, entt::entity e, ecs::CImageFit::Fit fit) {
+	if (!isImageFrame(ecs, e)) {
+		return;
+	}
+	ecs::CImageFit f;
+	if (ecs.hasComponent<ecs::CImageFit>(e)) {
+		f = ecs.getComponent<ecs::CImageFit>(e);
+	}
+	f.fit = fit;
+	if (ecs.hasComponent<ecs::CImageFit>(e)) {
+		ecs.getComponent<ecs::CImageFit>(e) = f;
+	} else {
+		ecs.addComponent(e, f);
+	}
+}
+
+void centerImageContent(MEcs& ecs, entt::entity e) {
+	if (!isImageFrame(ecs, e)) {
+		return;
+	}
+	ecs::CImageFit f;
+	if (ecs.hasComponent<ecs::CImageFit>(e)) {
+		f = ecs.getComponent<ecs::CImageFit>(e);
+	}
+	f.positionX = 0.5f;
+	f.positionY = 0.5f;
+	f.offsetX = 0.f;
+	f.offsetY = 0.f;
+	if (ecs.hasComponent<ecs::CImageFit>(e)) {
+		ecs.getComponent<ecs::CImageFit>(e) = f;
+	} else {
+		ecs.addComponent(e, f);
+	}
+}
+
+void fitFrameToImageContent(MEcs& ecs, entt::entity e, float imagePxW, float imagePxH,
+							float pxPerLocal) {
+	if (!isImageFrame(ecs, e) || imagePxW <= 0.f || imagePxH <= 0.f) {
+		return;
+	}
+	ecs::CImageFit f;
+	if (ecs.hasComponent<ecs::CImageFit>(e)) {
+		f = ecs.getComponent<ecs::CImageFit>(e);
+	}
+	f.fit = ecs::CImageFit::Fit::None;
+	f.positionX = 0.5f;
+	f.positionY = 0.5f;
+	f.offsetX = 0.f;
+	f.offsetY = 0.f;
+	f.scale = 1.f;
+	auto& rect = ecs.getComponent<ecs::CRectangle>(e);
+	const auto place =
+		ecs::resolveImageContent(rect.width, rect.height, imagePxW, imagePxH, f, pxPerLocal);
+	rect.width = std::max(0.01f, place.width);
+	rect.height = std::max(0.01f, place.height);
+	if (ecs.hasComponent<ecs::CImageFit>(e)) {
+		ecs.getComponent<ecs::CImageFit>(e) = f;
+	} else {
+		ecs.addComponent(e, f);
+	}
 }
 
 } // namespace layout

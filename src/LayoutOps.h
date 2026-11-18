@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "CImageFit.h"
 #include "CLayout.h"
 #include "CPage.h"
 
@@ -45,6 +46,22 @@ void bakeObjectStyles(MEcs& ecs);
 bool assignObjectStyle(MEcs& ecs, entt::entity object, entt::entity style);
 /** @brief Drop the style link. The baked fill and stroke stay on the shape. */
 void clearObjectStyle(MEcs& ecs, entt::entity object);
+
+/** @brief True when the entity is an image frame (rectangle + image asset). */
+bool isImageFrame(MEcs& ecs, entt::entity e);
+
+/** @brief Ensure `CImageFit` and set the CSS object-fit mode. */
+void setImageFit(MEcs& ecs, entt::entity e, ecs::CImageFit::Fit fit);
+
+/** @brief Centre content in the frame (position 0.5 / 0.5, zero offsets). */
+void centerImageContent(MEcs& ecs, entt::entity e);
+
+/**
+ * @brief Resize the frame rectangle to the current content size at 72 ppi.
+ * @details Leaves fit as `none` so the texture fills the new frame without letterboxing.
+ */
+void fitFrameToImageContent(MEcs& ecs, entt::entity e, float imagePxW, float imagePxH,
+							float pxPerLocal);
 
 } // namespace layout
 } // namespace rigkit

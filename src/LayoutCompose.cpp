@@ -7,6 +7,7 @@
 #include "CAssetRef.h"
 #include "CColor.h"
 #include "CDrawStyle.h"
+#include "CImageFit.h"
 #include "CLayer.h"
 #include "CLayout.h"
 #include "CLine.h"
@@ -460,6 +461,9 @@ entt::entity placeImage(MEcs& ecs, entt::entity page, float x, float y, float w,
 	ref.kind = ecs::CAssetRef::Kind::Image;
 	ref.path = path;
 	ecs.addComponent(e, ref);
+	ecs::CImageFit fit;
+	fit.fit = ecs::CImageFit::Fit::Contain;
+	ecs.addComponent(e, fit);
 	ecs::CTransform xf;
 	pose.apply(xf, x, y);
 	ecs.addComponent(e, xf);
