@@ -31,6 +31,11 @@ void linkFramesOnChain(MEcs& ecs, entt::entity from, entt::entity to);
 
 void beginSectionOnPage(MEcs& ecs, entt::entity page, const std::string& name, int style,
 						int startAt, const std::string& prefix, int startSide = 0);
+/**
+ * @brief Assign @p master to pages in [fromIdx, toIdx] (0-based document indices).
+ * @details Pass `entt::null` for explicit [None] — no master chrome; stamps clear
+ * on the next `instantiateMasters`.
+ */
 void applyMasterToPageRange(MEcs& ecs, entt::entity master, int fromIdx, int toIdx);
 entt::entity firstStoryFlow(MEcs& ecs);
 entt::entity insertStoryTable(MEcs& ecs, int rows, int cols, int headerRows,

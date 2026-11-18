@@ -193,21 +193,14 @@ void beginSectionOnPage(MEcs& ecs, entt::entity page, const std::string& name, i
 }
 
 void applyMasterToPageRange(MEcs& ecs, entt::entity master, int fromIdx, int toIdx) {
-	if (master == entt::null || !ecs.hasComponent<ecs::CLayoutMaster>(master)) {
+	// null master = explicit [None]: no master chrome on the range.
+	if (master != entt::null && !ecs.hasComponent<ecs::CLayoutMaster>(master)) {
 		return;
 	}
 	if (fromIdx > toIdx) {
 		std::swap(fromIdx, toIdx);
 	}
-	std::vector<entt::entity> pages;
-	for (auto e : ecs.view<ecs::CPage>()) {
-		if (!ecs.hasComponent<ecs::CLayoutMaster>(e)) {
-			pages.push_back(e);
-		}
-	}
-	std::sort(pages.begin(), pages.end(), [&](entt::entity a, entt::entity b) {
-		return ecs.getComponent<ecs::CPage>(a).index < ecs.getComponent<ecs::CPage>(b).index;
-	});
+	auto pages = documentPagesSorted(ecs);
 	for (int i = fromIdx; i <= toIdx; ++i) {
 		if (i < 0 || i >= static_cast<int>(pages.size())) {
 			continue;
