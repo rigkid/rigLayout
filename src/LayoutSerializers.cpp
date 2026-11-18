@@ -118,6 +118,30 @@ bool deserializeFacing(entt::registry& reg, entt::entity e, const ordered_json& 
 	return true;
 }
 
+bool serializeChrome(entt::registry& reg, entt::entity e, ordered_json& j) {
+	if (!reg.all_of<ecs::CLayoutChrome>(e)) {
+		return false;
+	}
+	const auto& c = reg.get<ecs::CLayoutChrome>(e);
+	j["runningHead"] = c.runningHead;
+	if (!c.runningHeader.empty()) {
+		j["runningHeader"] = c.runningHeader;
+	}
+	j["pageNumbers"] = c.pageNumbers;
+	j["pageOutline"] = c.pageOutline;
+	return true;
+}
+
+bool deserializeChrome(entt::registry& reg, entt::entity e, const ordered_json& j) {
+	ecs::CLayoutChrome c;
+	c.runningHead = j.value("runningHead", false);
+	c.runningHeader = j.value("runningHeader", std::string());
+	c.pageNumbers = j.value("pageNumbers", true);
+	c.pageOutline = j.value("pageOutline", true);
+	reg.emplace_or_replace<ecs::CLayoutChrome>(e, std::move(c));
+	return true;
+}
+
 bool serializeParagraphStyle(entt::registry& reg, entt::entity e, ordered_json& j) {
 	if (!reg.all_of<ecs::CLayoutParagraphStyle>(e)) {
 		return false;
@@ -870,6 +894,8 @@ void registerSerializers(project::ComponentSerializerRegistry& registry) {
 											 resolveContractRefs);
 	addSerializer<ecs::CLayoutFacing>(registry, "LayoutFacing", "rig.layout.facing",
 									  serializeFacing, deserializeFacing);
+	addSerializer<ecs::CLayoutChrome>(registry, "LayoutChrome", "rig.layout.chrome",
+									  serializeChrome, deserializeChrome);
 	addSerializer<ecs::CLayoutParagraphStyle>(registry, "LayoutParagraphStyle",
 											  "rig.layout.paragraph_style", serializeParagraphStyle,
 											  deserializeParagraphStyle);
