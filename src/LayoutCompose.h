@@ -60,6 +60,15 @@ class TextMeasure;
  */
 int instantiateMasters(MEcs& ecs, TextMeasure* measure = nullptr);
 
+/** @brief Find or create a Font `CAssetRef` for @p path. */
+entt::entity ensureFontAsset(MEcs& ecs, const std::string& path);
+
+/**
+ * @brief Prefer a body face already on the document (skip Bold/Italic filenames).
+ * @details Used by chrome and blank text frames so PDF strictFonts has a face.
+ */
+entt::entity documentBodyFont(MEcs& ecs);
+
 /** @brief Mark bake output entities so a later compose can clear them. */
 struct CLayoutBake {
 	static constexpr bool kNoProperties = true;

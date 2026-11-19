@@ -141,6 +141,7 @@ entt::entity createTextFrame(MEcs& ecs, entt::entity page, float x, float y, flo
 	ecs::CText text;
 	text.fontSize = fontSize;
 	text.rgba = {0.12f, 0.12f, 0.14f, 1.f};
+	text.font = documentBodyFont(ecs);
 	ecs.addComponent(e, text);
 	ecs.addComponent(e, ecs::CTextFrame{});
 	ecs::CTransform xf;

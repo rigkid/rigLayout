@@ -479,24 +479,6 @@ entt::entity placeImage(MEcs& ecs, entt::entity page, float x, float y, float w,
 	return e;
 }
 
-entt::entity ensureFontAsset(MEcs& ecs, const std::string& path) {
-	if (path.empty()) {
-		return entt::null;
-	}
-	for (auto e : ecs.view<ecs::CAssetRef>()) {
-		const auto& a = ecs.getComponent<ecs::CAssetRef>(e);
-		if (a.kind == ecs::CAssetRef::Kind::Font && a.path == path) {
-			return e;
-		}
-	}
-	auto e = ecs.createEntity("layout-font");
-	ecs::CAssetRef a;
-	a.kind = ecs::CAssetRef::Kind::Font;
-	a.path = path;
-	ecs.addComponent(e, a);
-	return e;
-}
-
 void fillStoryStyleNames(MEcs& ecs) {
 	for (auto e : ecs.view<ecs::CStoryParagraphStyle>()) {
 		auto& s = ecs.getComponent<ecs::CStoryParagraphStyle>(e);
@@ -1982,6 +1964,45 @@ float estimateSectionHeight(MEcs& ecs, TextMeasure* measure, const PlaceCtx& ctx
 }
 
 } // namespace
+
+entt::entity ensureFontAsset(MEcs& ecs, const std::string& path) {
+	if (path.empty()) {
+		return entt::null;
+	}
+	for (auto e : ecs.view<ecs::CAssetRef>()) {
+		const auto& a = ecs.getComponent<ecs::CAssetRef>(e);
+		if (a.kind == ecs::CAssetRef::Kind::Font && a.path == path) {
+			return e;
+		}
+	}
+	auto e = ecs.createEntity("layout-font");
+	ecs::CAssetRef a;
+	a.kind = ecs::CAssetRef::Kind::Font;
+	a.path = path;
+	ecs.addComponent(e, a);
+	return e;
+}
+
+entt::entity documentBodyFont(MEcs& ecs) {
+	for (auto e : ecs.view<ecs::CAssetRef>()) {
+		const auto& a = ecs.getComponent<ecs::CAssetRef>(e);
+		if (a.kind != ecs::CAssetRef::Kind::Font || a.path.empty()) {
+			continue;
+		}
+		const auto name = std::filesystem::path(a.path).filename().string();
+		if (name.find("Bold") != std::string::npos || name.find("Italic") != std::string::npos) {
+			continue;
+		}
+		return e;
+	}
+	for (auto e : ecs.view<ecs::CAssetRef>()) {
+		const auto& a = ecs.getComponent<ecs::CAssetRef>(e);
+		if (a.kind == ecs::CAssetRef::Kind::Font && !a.path.empty()) {
+			return e;
+		}
+	}
+	return entt::null;
+}
 
 void ensureDefaultStylesheet(MEcs& ecs, const ComposeOptions& opts) {
 	fillStoryStyleNames(ecs);

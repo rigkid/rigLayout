@@ -39,10 +39,8 @@ entt::entity parseEntityRef(entt::entity owner, const std::string& field, const 
 	if (id.empty()) {
 		return entt::null;
 	}
-	const auto e = entityIdFromString(id);
-	if (e != entt::null || (id.size() >= 2 && id[0] == 'e')) {
-		return e;
-	}
+	// Always stage through pending: raw eN ids may carry recycled version bits
+	// that only become valid after applyContractEntityResolutions / remap.
 	pending().push_back({owner, field, id, index});
 	return entt::null;
 }
