@@ -16,6 +16,7 @@
 #include "CStory.h"
 #include "CText.h"
 #include "CTransform.h"
+#include "CTransient.h"
 #include "LayoutCompose.h"
 #include "LayoutLayers.h"
 #include "LayoutMeasure.h"
@@ -770,6 +771,48 @@ void destroyDocumentPage(MEcs& ecs, entt::entity page) {
 		}
 	}
 	ecs.destroyEntity(page);
+}
+
+entt::entity parkAuthoredPageItems(MEcs& ecs, entt::entity page) {
+	if (page == entt::null || !ecs.registry().valid(page)) {
+		return entt::null;
+	}
+	std::vector<entt::entity> kids;
+	for (auto e : ecs.view<ecs::CRelationship>()) {
+		if (ecs.getComponent<ecs::CRelationship>(e).parent != page) {
+			continue;
+		}
+		if (ecs.hasComponent<CLayoutBake>(e) || ecs.hasComponent<CLayoutMasterItem>(e)) {
+			continue;
+		}
+		kids.push_back(e);
+	}
+	if (kids.empty()) {
+		return entt::null;
+	}
+	auto hold = ecs.createEntity("page-item-park");
+	ecs.registry().emplace<ecs::CTransient>(hold);
+	for (auto e : kids) {
+		ecs.getComponent<ecs::CRelationship>(e).parent = hold;
+	}
+	return hold;
+}
+
+void restoreParkedPageItems(MEcs& ecs, entt::entity hold, entt::entity page) {
+	if (hold == entt::null || page == entt::null || !ecs.registry().valid(hold) ||
+		!ecs.registry().valid(page)) {
+		return;
+	}
+	std::vector<entt::entity> kids;
+	for (auto e : ecs.view<ecs::CRelationship>()) {
+		if (ecs.getComponent<ecs::CRelationship>(e).parent == hold) {
+			kids.push_back(e);
+		}
+	}
+	for (auto e : kids) {
+		ecs.getComponent<ecs::CRelationship>(e).parent = page;
+	}
+	ecs.destroyEntity(hold);
 }
 
 int deleteDocumentPages(MEcs& ecs, const std::vector<int>& indices) {

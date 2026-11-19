@@ -101,6 +101,18 @@ entt::entity insertBlankDocumentPage(MEcs& ecs, int atIndex, const ecs::CPage& s
 void destroyDocumentPage(MEcs& ecs, entt::entity page);
 
 /**
+ * @brief Reparent authored (non-bake) children of @p page onto a `CTransient` hold.
+ * @details Used so Delete Page undo can restore items. Returns `entt::null` when
+ * the page had nothing to park. The hold is skipped by project save.
+ */
+entt::entity parkAuthoredPageItems(MEcs& ecs, entt::entity page);
+
+/**
+ * @brief Move every child of @p hold onto @p page and destroy the hold entity.
+ */
+void restoreParkedPageItems(MEcs& ecs, entt::entity hold, entt::entity page);
+
+/**
  * @brief Delete document pages by sorted index; renumbers survivors.
  * @return Number of pages removed.
  */
