@@ -135,6 +135,10 @@ bool framePageBounds(MEcs& ecs, entt::entity e, float& x, float& y, float& w, fl
 	return w > 0.f && h > 0.f;
 }
 
+bool itemFootprint(MEcs& ecs, entt::entity item, float& x, float& y, float& w, float& h) {
+	return framePageBounds(ecs, item, x, y, w, h);
+}
+
 void unlinkFrameFromChains(MEcs& ecs, entt::entity e) {
 	for (auto chain : ecs.view<ecs::CLayoutFrameChain>()) {
 		auto& frames = ecs.getComponent<ecs::CLayoutFrameChain>(chain).frames;

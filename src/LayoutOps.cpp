@@ -295,6 +295,89 @@ void readFacingMargins(const ecs::CPage& page, bool verso, float& top, float& ou
 	}
 }
 
+void documentFacing(MEcs& ecs, bool& enabled, int& binding) {
+	enabled = false;
+	binding = 0;
+	for (auto e : ecs.view<ecs::CLayoutFacing>()) {
+		const auto& f = ecs.getComponent<ecs::CLayoutFacing>(e);
+		enabled = f.enabled;
+		binding = f.binding;
+		return;
+	}
+}
+
+std::vector<entt::entity> spreadPages(MEcs& ecs, entt::entity page) {
+	std::vector<entt::entity> out;
+	if (page == entt::null || !ecs.registry().valid(page) || !ecs.hasComponent<ecs::CPage>(page)) {
+		return out;
+	}
+	bool facingOn = false;
+	int binding = 0;
+	documentFacing(ecs, facingOn, binding);
+	if (!facingOn) {
+		out.push_back(page);
+		return out;
+	}
+
+	auto pages = documentPagesSorted(ecs);
+	int idx = -1;
+	for (int i = 0; i < static_cast<int>(pages.size()); ++i) {
+		if (pages[static_cast<size_t>(i)] == page) {
+			idx = i;
+			break;
+		}
+	}
+	if (idx < 0) {
+		out.push_back(page);
+		return out;
+	}
+
+	// Default recto-first: index 0 alone; then pairs (1|2), (3|4), …
+	// Right binding keeps the same document pairing; hosts mirror placement on screen.
+	(void)binding;
+	if (idx == 0) {
+		out.push_back(pages[0]);
+		return out;
+	}
+	const int left = idx - ((idx - 1) & 1);
+	out.push_back(pages[static_cast<size_t>(left)]);
+	if (left + 1 < static_cast<int>(pages.size())) {
+		out.push_back(pages[static_cast<size_t>(left + 1)]);
+	}
+	return out;
+}
+
+entt::entity spreadNeighbour(MEcs& ecs, entt::entity page, int delta) {
+	if (delta == 0) {
+		return page;
+	}
+	const auto spread = spreadPages(ecs, page);
+	for (int i = 0; i < static_cast<int>(spread.size()); ++i) {
+		if (spread[static_cast<size_t>(i)] != page) {
+			continue;
+		}
+		const int j = i + delta;
+		if (j < 0 || j >= static_cast<int>(spread.size())) {
+			return entt::null;
+		}
+		return spread[static_cast<size_t>(j)];
+	}
+	return entt::null;
+}
+
+float spreadPageOffsetX(MEcs& ecs, const std::vector<entt::entity>& spread, entt::entity page) {
+	float x = 0.f;
+	for (auto e : spread) {
+		if (e == page) {
+			return x;
+		}
+		if (e != entt::null && ecs.registry().valid(e) && ecs.hasComponent<ecs::CPage>(e)) {
+			x += ecs.getComponent<ecs::CPage>(e).width;
+		}
+	}
+	return 0.f;
+}
+
 namespace {
 
 bool acceptsObjectStyle(MEcs& ecs, entt::entity e) {

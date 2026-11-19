@@ -46,6 +46,39 @@ void applyFacingMargins(ecs::CPage& page, float top, float outside, float bottom
 void readFacingMargins(const ecs::CPage& page, bool verso, float& top, float& outside,
 					   float& bottom, float& inside);
 
+/**
+ * @brief Document facing preference: @p enabled and @p binding (0 left, 1 right).
+ * @details Absent `CLayoutFacing` → enabled false, left binding (singles).
+ */
+void documentFacing(MEcs& ecs, bool& enabled, int& binding);
+
+/**
+ * @brief Ordered pages of the spread that contains @p page (left→right under left binding).
+ * @details Default when facing is on: recto-first (first page alone, then pairs). Length may
+ * be one or more; hosts with longer spreads use their own page list with offset helpers.
+ * Facing off → `{page}`. Unknown / non-page → empty.
+ */
+std::vector<entt::entity> spreadPages(MEcs& ecs, entt::entity page);
+
+/**
+ * @brief Page @p delta steps along the default spread from @p page (−1 previous, +1 next).
+ * @return `entt::null` when there is no neighbour at that step.
+ */
+entt::entity spreadNeighbour(MEcs& ecs, entt::entity page, int delta = 1);
+
+/**
+ * @brief X origin of @p page in spread space (first spread page at 0; sum of prior widths).
+ * @details Works for any length of @p spread. Returns 0 when @p page is not in the list.
+ */
+float spreadPageOffsetX(MEcs& ecs, const std::vector<entt::entity>& spread, entt::entity page);
+
+/**
+ * @brief Axis-aligned footprint of @p item in its parent page's local units (x, y, w, h).
+ * @details Same box as `framePageBounds`. Spanning art that crosses gutters keeps this
+ * parent-local box; hosts map it onto other spread pages with `spreadPageOffsetX`.
+ */
+bool itemFootprint(MEcs& ecs, entt::entity item, float& x, float& y, float& w, float& h);
+
 /** @brief Copy object styles onto CDrawStyle (and overprint paints) so page and PDF match. */
 void bakeObjectStyles(MEcs& ecs);
 /** @brief Point a shape at an object style and bake it. False when @p object is not a shape. */
