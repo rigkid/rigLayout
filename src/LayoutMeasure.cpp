@@ -49,23 +49,23 @@ TextMeasure::~TextMeasure() {
 	m_faces.clear();
 }
 
-std::string TextMeasure::resolvePath(MEcs& ecs, entt::entity font) const {
-	if (font == entt::null || !ecs.hasComponent<ecs::CAssetRef>(font)) {
-		return {};
-	}
-	const auto& ref = ecs.getComponent<ecs::CAssetRef>(font);
-	if (ref.path.empty()) {
+std::string resolveFontFilePath(const std::string& path, const std::string& packetRoot) {
+	if (path.empty()) {
 		return {};
 	}
 	namespace fs = std::filesystem;
-	const fs::path given(ref.path);
+	const fs::path given(path);
 	if (given.is_absolute() || fs::exists(given)) {
 		return given.string();
 	}
-	if (!m_packetRoot.empty()) {
-		const fs::path underPacket = fs::path(m_packetRoot) / given;
+	if (!packetRoot.empty()) {
+		const fs::path underPacket = fs::path(packetRoot) / given;
 		if (fs::exists(underPacket)) {
 			return underPacket.string();
+		}
+		const fs::path underData = fs::path(packetRoot) / "data" / given;
+		if (fs::exists(underData)) {
+			return underData.string();
 		}
 	}
 	const fs::path fonts(AppPaths::getFontsDir());
@@ -77,11 +77,20 @@ std::string TextMeasure::resolvePath(MEcs& ecs, entt::entity font) const {
 	if (fs::exists(withTtf)) {
 		return withTtf.string();
 	}
-	const fs::path named = fonts / (given.filename().string() + (given.has_extension() ? "" : ".ttf"));
+	const fs::path named =
+		fonts / (given.filename().string() + (given.has_extension() ? "" : ".ttf"));
 	if (fs::exists(named)) {
 		return named.string();
 	}
-	return ref.path;
+	return path;
+}
+
+std::string TextMeasure::resolvePath(MEcs& ecs, entt::entity font) const {
+	if (font == entt::null || !ecs.hasComponent<ecs::CAssetRef>(font)) {
+		return {};
+	}
+	const auto& ref = ecs.getComponent<ecs::CAssetRef>(font);
+	return resolveFontFilePath(ref.path, m_packetRoot);
 }
 
 VarFont::Face* TextMeasure::faceFor(const std::string& path) {
