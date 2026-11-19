@@ -26,6 +26,11 @@
       "name": "rigLayoutComponent",
       "url": "https://github.com/rigkid/rigLayoutComponent.git",
       "ref": "main"
+    },
+    {
+      "name": "rigImage",
+      "url": "https://github.com/rigkid/rigImage.git",
+      "ref": "main"
     }
   ],
   "include_paths": [

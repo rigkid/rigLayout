@@ -8,12 +8,17 @@ add_library(${PACK_NAME} STATIC
 	src/rigLayout.h
 	src/LayoutCompose.cpp
 	src/LayoutCompose.h
+	src/LayoutCover.cpp
+	src/LayoutCover.h
 	src/LayoutHyphen.cpp
 	src/LayoutHyphen.h
+	src/LayoutMasters.cpp
+	src/LayoutMasters.h
 	src/LayoutMeasure.cpp
 	src/LayoutMeasure.h
 	src/LayoutOps.cpp
 	src/LayoutOps.h
+	src/LayoutOpsImages.cpp
 	src/LayoutSerializers.cpp
 	src/LayoutSerializers.h
 	src/StorySerializers.cpp
@@ -47,6 +52,19 @@ if(NOT TARGET rigColorspace)
 endif()
 if(TARGET rigColorspace)
 	target_link_libraries(${PACK_NAME} PUBLIC rigColorspace)
+endif()
+if(NOT TARGET rigImage)
+	if(DEFINED RIGKIT_ROOT AND NOT RIGKIT_ROOT STREQUAL "")
+		set(_dep "${RIGKIT_ROOT}/packs/rigImage")
+	else()
+		set(_dep "${CMAKE_SOURCE_DIR}/packs/rigImage")
+	endif()
+	if(EXISTS "${_dep}/CMakeLists.txt")
+		add_subdirectory("${_dep}" "${CMAKE_BINARY_DIR}/packs/rigImage")
+	endif()
+endif()
+if(TARGET rigImage)
+	target_link_libraries(${PACK_NAME} PUBLIC rigImage)
 endif()
 target_include_directories(${PACK_NAME} PUBLIC
 	$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/src>

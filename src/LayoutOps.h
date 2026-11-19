@@ -129,5 +129,116 @@ entt::entity duplicateDocumentPage(MEcs& ecs, int srcIndex, int destIndex);
  */
 void moveDocumentPage(MEcs& ecs, int fromIndex, int toIndex);
 
+// ---- Frames, guides, images, relink, merge (model only; apps own undo and selection) ----
+
+/** @brief The `CPage` that owns @p e (walks `CRelationship` parents), or `entt::null`. */
+entt::entity pageOf(MEcs& ecs, entt::entity e);
+
+/**
+ * @brief Frame box in page units as (x, y, w, h).
+ * @return False when the entity has no rectangle or the box is empty.
+ */
+bool framePageBounds(MEcs& ecs, entt::entity e, float& x, float& y, float& w, float& h);
+
+/** @brief Remove @p e from every `CLayoutFrameChain` (call before destroying a frame). */
+void unlinkFrameFromChains(MEcs& ecs, entt::entity e);
+
+/** @brief Unlink @p e from its chains, then destroy it. Safe on a dead entity. */
+void destroyPlacedFrame(MEcs& ecs, entt::entity e);
+
+/** @brief Add a ruler guide to @p page on @p documentLayer's page layer. */
+entt::entity createGuide(MEcs& ecs, entt::entity page, bool vertical, float position,
+						 entt::entity documentLayer);
+
+/** @brief Lower-case extensions (with dot) a placed image may have. */
+const std::vector<std::string>& placeableImageExtensions();
+bool isPlaceableImagePath(const std::string& path);
+/** @brief Sort by file name, reading digit runs as numbers (img2 before img10). */
+void sortImagePathsByName(std::vector<std::string>& paths);
+
+/** @brief Resolve an image link against the open project folders; empty when none is set. */
+std::string resolvePlacedImagePath(MEcs& ecs, const std::string& path);
+
+/** @brief Frame size for dropping @p path on @p page: margin width, aspect from the file. */
+void imageFrameSize(const ecs::CPage& page, const std::string& path, float& w, float& h);
+
+/** @brief Image frame on @p page at (x, y) in page units, fit `contain`. Null on bad input. */
+entt::entity createImageFrame(MEcs& ecs, entt::entity page, float x, float y, float w, float h,
+							  const std::string& path, entt::entity documentLayer);
+
+/** @brief Image frame centred on (px, py), sized by `imageFrameSize` and kept on the page. */
+entt::entity createImageFrameAtPoint(MEcs& ecs, entt::entity page, float px, float py,
+									 const std::string& path, entt::entity documentLayer);
+
+/** @brief One image per page for a batch placement. */
+struct PageFillSlot {
+	entt::entity page{entt::null};
+	std::string path;
+};
+
+/** @brief Image frame that covers trim plus bleed, content filling it (CSS cover). */
+entt::entity createPageFillFrame(MEcs& ecs, const PageFillSlot& slot, entt::entity documentLayer);
+
+/**
+ * @brief Pair name-sorted @p paths with document pages from @p firstPageIndex.
+ * @param leftOver Receives the count of paths with no page left.
+ */
+std::vector<PageFillSlot> planPageFillSlots(MEcs& ecs, std::vector<std::string> paths,
+											int firstPageIndex, int* leftOver);
+
+/** @brief Layout pixels per page-local unit for the page that owns @p e. */
+float imagePxPerLocal(MEcs& ecs, entt::entity e);
+
+/** @brief Effective ppi of the placed image in @p e (the lower of x and y). */
+bool imageFrameEffectivePpi(MEcs& ecs, entt::entity e, float& ppi, int* pixelWidth = nullptr);
+
+/** @brief Print-resolution bands. */
+enum class ImagePpiGrade { Ok, Warn, Error };
+ImagePpiGrade gradeImagePpi(float ppi);
+
+/** @brief True when the link is empty or the file does not exist. */
+bool imageLinkMissing(MEcs& ecs, const std::string& path);
+
+/** @brief Where the content sits inside the frame (needs the file's pixel size). */
+bool imageContentPlacement(MEcs& ecs, entt::entity e, ecs::ImageContentPlacement& out);
+
+/** @brief Point image @p e at @p path. False when it has no `CAssetRef`. */
+bool setImageLinkPath(MEcs& ecs, entt::entity e, const std::string& path);
+
+/** @brief One changed link. */
+struct ImageRelink {
+	entt::entity e{entt::null};
+	std::string before;
+	std::string after;
+};
+
+/** @brief Apply (entity, new path) pairs; returns the links that actually changed. */
+std::vector<ImageRelink> relinkImageFrames(
+	MEcs& ecs, const std::vector<std::pair<entt::entity, std::string>>& assignments);
+
+/** @brief Match missing image links to same-named files under @p folder. Changes nothing. */
+std::vector<std::pair<entt::entity, std::string>> planRelinkFromFolder(MEcs& ecs,
+																		const std::string& folder);
+
+/** @brief True for a story text frame or a rectangle carrying `CText`. */
+bool isTextFrameEntity(MEcs& ecs, entt::entity e);
+
+/** @brief What a text frame merge will do. */
+struct TextFrameMergePlan {
+	entt::entity keep{entt::null};
+	std::vector<entt::entity> drop;
+	std::string beforeText;
+	std::string mergedText;
+};
+
+/**
+ * @brief Order @p frames by page then reading position and plan folding them into the first.
+ * @return False when fewer than two are text frames. Changes nothing.
+ */
+bool planTextFrameMerge(MEcs& ecs, std::vector<entt::entity> frames, TextFrameMergePlan& out);
+
+/** @brief Write the merged text into `keep` and destroy `drop` (unlinking chains). */
+void applyTextFrameMerge(MEcs& ecs, const TextFrameMergePlan& plan);
+
 } // namespace layout
 } // namespace rigkit
