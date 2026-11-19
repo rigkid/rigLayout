@@ -26,23 +26,20 @@ struct PendingRef {
 	size_t subIndex = 0; ///< nested (e.g. cell block)
 };
 
-std::vector<PendingRef>& pending() {
-	static std::vector<PendingRef> p;
-	return p;
-}
+/// Refs staged by one load. Lives in the loading registry's context (so it is per document,
+/// never process-wide) and is erased once resolveContractRefs has run.
+struct StoryPendingRefs {
+	std::vector<PendingRef> refs;
+};
 
-void clearPending() {
-	pending().clear();
-}
-
-entt::entity parseEntityRef(entt::entity owner, const std::string& field, const std::string& id,
+entt::entity parseEntityRef(entt::registry& reg, entt::entity owner, const std::string& field, const std::string& id,
 							size_t index = 0, size_t subIndex = 0) {
 	if (id.empty()) {
 		return entt::null;
 	}
 	// Always stage through pending: raw eN ids may carry recycled version bits
 	// that only become valid after applyContractEntityResolutions / remap.
-	pending().push_back({owner, field, id, index, subIndex});
+	reg.ctx().emplace<StoryPendingRefs>().refs.push_back({owner, field, id, index, subIndex});
 	return entt::null;
 }
 
@@ -81,7 +78,7 @@ bool serializeParagraphStyle(entt::registry& reg, entt::entity e, ordered_json& 
 bool deserializeParagraphStyle(entt::registry& reg, entt::entity e, const ordered_json& j) {
 	ecs::CStoryParagraphStyle s;
 	if (j.contains("basedOn") && j["basedOn"].is_string()) {
-		s.basedOn = parseEntityRef(e, "basedOn", j["basedOn"].get<std::string>());
+		s.basedOn = parseEntityRef(reg, e, "basedOn", j["basedOn"].get<std::string>());
 	}
 	const std::string list = j.value("listKind", std::string());
 	if (list == "bullet") {
@@ -106,7 +103,7 @@ bool serializeCharacterStyle(entt::registry& reg, entt::entity e, ordered_json& 
 bool deserializeCharacterStyle(entt::registry& reg, entt::entity e, const ordered_json& j) {
 	ecs::CStoryCharacterStyle s;
 	if (j.contains("basedOn") && j["basedOn"].is_string()) {
-		s.basedOn = parseEntityRef(e, "basedOn", j["basedOn"].get<std::string>());
+		s.basedOn = parseEntityRef(reg, e, "basedOn", j["basedOn"].get<std::string>());
 	}
 	reg.emplace_or_replace<ecs::CStoryCharacterStyle>(e, std::move(s));
 	return true;
@@ -139,7 +136,7 @@ bool serializeParagraph(entt::registry& reg, entt::entity e, ordered_json& j) {
 bool deserializeParagraph(entt::registry& reg, entt::entity e, const ordered_json& j) {
 	ecs::CStoryParagraph p;
 	if (j.contains("style") && j["style"].is_string()) {
-		p.style = parseEntityRef(e, "style", j["style"].get<std::string>());
+		p.style = parseEntityRef(reg, e, "style", j["style"].get<std::string>());
 	}
 	const std::string br = j.value("breakType", std::string());
 	if (br == "column") {
@@ -155,7 +152,7 @@ bool deserializeParagraph(entt::registry& reg, entt::entity e, const ordered_jso
 			ecs::StoryRun r;
 			r.text = row.value("text", std::string());
 			if (row.contains("style") && row["style"].is_string()) {
-				r.style = parseEntityRef(e, "runStyle", row["style"].get<std::string>(), i);
+				r.style = parseEntityRef(reg, e, "runStyle", row["style"].get<std::string>(), i);
 			}
 			p.runs.push_back(std::move(r));
 			++i;
@@ -252,7 +249,7 @@ bool deserializeTable(entt::registry& reg, entt::entity e, const ordered_json& j
 	t.headerRowCount = j.value("headerRowCount", t.headerRowCount);
 	t.footerRowCount = j.value("footerRowCount", t.footerRowCount);
 	if (j.contains("style") && j["style"].is_string()) {
-		t.style = parseEntityRef(e, "tableStyle", j["style"].get<std::string>());
+		t.style = parseEntityRef(reg, e, "tableStyle", j["style"].get<std::string>());
 	}
 	if (j.contains("columnWidths") && j["columnWidths"].is_array()) {
 		for (const auto& w : j["columnWidths"]) {
@@ -281,7 +278,7 @@ bool deserializeTable(entt::registry& reg, entt::entity e, const ordered_json& j
 				for (const auto& b : row["blocks"]) {
 					if (b.is_string()) {
 						c.blocks.push_back(
-							parseEntityRef(e, "cellBlock", b.get<std::string>(), ci, bi));
+							parseEntityRef(reg, e, "cellBlock", b.get<std::string>(), ci, bi));
 					}
 					++bi;
 				}
@@ -313,7 +310,7 @@ bool deserializeFlow(entt::registry& reg, entt::entity e, const ordered_json& j)
 		size_t i = 0;
 		for (const auto& b : j["blocks"]) {
 			if (b.is_string()) {
-				f.blocks.push_back(parseEntityRef(e, "block", b.get<std::string>(), i));
+				f.blocks.push_back(parseEntityRef(reg, e, "block", b.get<std::string>(), i));
 			}
 			++i;
 		}
@@ -341,7 +338,7 @@ bool deserializeBook(entt::registry& reg, entt::entity e, const ordered_json& j)
 		size_t i = 0;
 		for (const auto& f : j["flows"]) {
 			if (f.is_string()) {
-				b.flows.push_back(parseEntityRef(e, "flow", f.get<std::string>(), i));
+				b.flows.push_back(parseEntityRef(reg, e, "flow", f.get<std::string>(), i));
 			}
 			++i;
 		}
@@ -395,7 +392,6 @@ void remapViaEntityIdMap(entt::registry& reg, const EntityIdMap& idMap) {
 } // namespace
 
 void registerSerializers(project::ComponentSerializerRegistry& registry) {
-	clearPending();
 	addSerializer<ecs::CStoryParagraphStyle>(registry, "StoryParagraphStyle",
 											 "rig.story.paragraph_style", serializeParagraphStyle,
 											 deserializeParagraphStyle, remapViaEntityIdMap, {},
@@ -417,7 +413,11 @@ void registerSerializers(project::ComponentSerializerRegistry& registry) {
 
 void resolveContractRefs(entt::registry& reg,
 						 const std::unordered_map<std::string, entt::entity>& idMap) {
-	for (const auto& ref : pending()) {
+	const auto* staged = reg.ctx().find<StoryPendingRefs>();
+	if (staged == nullptr) {
+		return;
+	}
+	for (const auto& ref : staged->refs) {
 		const auto target = lookup(idMap, ref.id);
 		if (target == entt::null || !reg.valid(ref.owner)) {
 			continue;
@@ -459,7 +459,7 @@ void resolveContractRefs(entt::registry& reg,
 			}
 		}
 	}
-	clearPending();
+	reg.ctx().erase<StoryPendingRefs>();
 }
 
 } // namespace story

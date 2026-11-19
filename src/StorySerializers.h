@@ -13,8 +13,9 @@ void registerSerializers(project::ComponentSerializerRegistry& registry);
 
 /**
  * @brief Resolve Contract string entity ids stashed during deserialize.
- * @details Call after ContractImport (or any load that used human-readable ids).
- * @p idMap is Contract entity id to live handle.
+ * @details Staged on the loading registry, not in a process-wide list. The project registry
+ * runs this once every entity exists (ContractImport and ProjectSerializer::load both do), so
+ * hosts call it only for a load that bypasses them. @p idMap is Contract entity id to live handle.
  */
 void resolveContractRefs(entt::registry& reg,
 						 const std::unordered_map<std::string, entt::entity>& idMap);

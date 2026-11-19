@@ -25,23 +25,20 @@ struct PendingRef {
 	size_t index = 0;
 };
 
-std::vector<PendingRef>& pending() {
-	static std::vector<PendingRef> p;
-	return p;
-}
+/// Refs staged by one load. Lives in the loading registry's context (so it is per document,
+/// never process-wide) and is erased once resolveContractRefs has run.
+struct LayoutPendingRefs {
+	std::vector<PendingRef> refs;
+};
 
-void clearPending() {
-	pending().clear();
-}
-
-entt::entity parseEntityRef(entt::entity owner, const std::string& field, const std::string& id,
+entt::entity parseEntityRef(entt::registry& reg, entt::entity owner, const std::string& field, const std::string& id,
 							size_t index = 0) {
 	if (id.empty()) {
 		return entt::null;
 	}
 	// Always stage through pending: raw eN ids may carry recycled version bits
 	// that only become valid after applyContractEntityResolutions / remap.
-	pending().push_back({owner, field, id, index});
+	reg.ctx().emplace<LayoutPendingRefs>().refs.push_back({owner, field, id, index});
 	return entt::null;
 }
 
@@ -91,7 +88,7 @@ bool serializeAppliedMaster(entt::registry& reg, entt::entity e, ordered_json& j
 bool deserializeAppliedMaster(entt::registry& reg, entt::entity e, const ordered_json& j) {
 	ecs::CLayoutAppliedMaster a;
 	if (j.contains("master") && j["master"].is_string()) {
-		a.master = parseEntityRef(e, "master", j["master"].get<std::string>());
+		a.master = parseEntityRef(reg, e, "master", j["master"].get<std::string>());
 	}
 	reg.emplace_or_replace<ecs::CLayoutAppliedMaster>(e, a);
 	return true;
@@ -246,16 +243,16 @@ bool serializeParagraphStyle(entt::registry& reg, entt::entity e, ordered_json& 
 bool deserializeParagraphStyle(entt::registry& reg, entt::entity e, const ordered_json& j) {
 	ecs::CLayoutParagraphStyle s;
 	if (j.contains("storyStyle") && j["storyStyle"].is_string()) {
-		s.storyStyle = parseEntityRef(e, "storyStyle", j["storyStyle"].get<std::string>());
+		s.storyStyle = parseEntityRef(reg, e, "storyStyle", j["storyStyle"].get<std::string>());
 	}
 	if (j.contains("basedOn") && j["basedOn"].is_string()) {
-		s.basedOn = parseEntityRef(e, "basedOn", j["basedOn"].get<std::string>());
+		s.basedOn = parseEntityRef(reg, e, "basedOn", j["basedOn"].get<std::string>());
 	}
 	if (j.contains("font") && j["font"].is_string()) {
-		s.font = parseEntityRef(e, "font", j["font"].get<std::string>());
+		s.font = parseEntityRef(reg, e, "font", j["font"].get<std::string>());
 	}
 	if (j.contains("paint") && j["paint"].is_string()) {
-		s.paint = parseEntityRef(e, "paint", j["paint"].get<std::string>());
+		s.paint = parseEntityRef(reg, e, "paint", j["paint"].get<std::string>());
 	}
 	s.fontSize = j.value("fontSize", s.fontSize);
 	s.leading = j.value("leading", s.leading);
@@ -304,7 +301,7 @@ bool deserializeParagraphStyle(entt::registry& reg, entt::entity e, const ordere
 				continue;
 			}
 			if (rule.contains("characterStyle") && rule["characterStyle"].is_string()) {
-				r.style = parseEntityRef(e, "grepStyle",
+				r.style = parseEntityRef(reg, e, "grepStyle",
 										 rule["characterStyle"].get<std::string>(),
 										 s.grepRules.size());
 			}
@@ -383,16 +380,16 @@ bool serializeCharacterStyle(entt::registry& reg, entt::entity e, ordered_json& 
 bool deserializeCharacterStyle(entt::registry& reg, entt::entity e, const ordered_json& j) {
 	ecs::CLayoutCharacterStyle s;
 	if (j.contains("storyStyle") && j["storyStyle"].is_string()) {
-		s.storyStyle = parseEntityRef(e, "storyStyle", j["storyStyle"].get<std::string>());
+		s.storyStyle = parseEntityRef(reg, e, "storyStyle", j["storyStyle"].get<std::string>());
 	}
 	if (j.contains("basedOn") && j["basedOn"].is_string()) {
-		s.basedOn = parseEntityRef(e, "basedOn", j["basedOn"].get<std::string>());
+		s.basedOn = parseEntityRef(reg, e, "basedOn", j["basedOn"].get<std::string>());
 	}
 	if (j.contains("font") && j["font"].is_string()) {
-		s.font = parseEntityRef(e, "font", j["font"].get<std::string>());
+		s.font = parseEntityRef(reg, e, "font", j["font"].get<std::string>());
 	}
 	if (j.contains("paint") && j["paint"].is_string()) {
-		s.paint = parseEntityRef(e, "paint", j["paint"].get<std::string>());
+		s.paint = parseEntityRef(reg, e, "paint", j["paint"].get<std::string>());
 	}
 	s.fontSize = j.value("fontSize", s.fontSize);
 	s.italic = j.value("italic", false);
@@ -444,16 +441,16 @@ bool serializeFrameChain(entt::registry& reg, entt::entity e, ordered_json& j) {
 bool deserializeFrameChain(entt::registry& reg, entt::entity e, const ordered_json& j) {
 	ecs::CLayoutFrameChain c;
 	if (j.contains("story") && j["story"].is_string()) {
-		c.story = parseEntityRef(e, "story", j["story"].get<std::string>());
+		c.story = parseEntityRef(reg, e, "story", j["story"].get<std::string>());
 	}
 	if (j.contains("master") && j["master"].is_string()) {
-		c.master = parseEntityRef(e, "master", j["master"].get<std::string>());
+		c.master = parseEntityRef(reg, e, "master", j["master"].get<std::string>());
 	}
 	if (j.contains("frames") && j["frames"].is_array()) {
 		size_t i = 0;
 		for (const auto& f : j["frames"]) {
 			if (f.is_string()) {
-				c.frames.push_back(parseEntityRef(e, "frame", f.get<std::string>(), i));
+				c.frames.push_back(parseEntityRef(reg, e, "frame", f.get<std::string>(), i));
 			}
 			++i;
 		}
@@ -509,7 +506,7 @@ bool serializeLayerRef(entt::registry& reg, entt::entity e, ordered_json& j) {
 bool deserializeLayerRef(entt::registry& reg, entt::entity e, const ordered_json& j) {
 	ecs::CLayerRef r;
 	if (j.contains("layer") && j["layer"].is_string()) {
-		r.layer = parseEntityRef(e, "layer", j["layer"].get<std::string>());
+		r.layer = parseEntityRef(reg, e, "layer", j["layer"].get<std::string>());
 	}
 	reg.emplace_or_replace<ecs::CLayerRef>(e, r);
 	return true;
@@ -662,19 +659,19 @@ bool deserializeTableStyle(entt::registry& reg, entt::entity e, const ordered_js
 	s.cellSize = j.value("cellSize", s.cellSize);
 	s.cellLeading = j.value("cellLeading", s.cellLeading);
 	if (j.contains("borderColor") && j["borderColor"].is_string()) {
-		s.borderColor = parseEntityRef(e, "borderColor", j["borderColor"].get<std::string>());
+		s.borderColor = parseEntityRef(reg, e, "borderColor", j["borderColor"].get<std::string>());
 	}
 	if (j.contains("headerFill") && j["headerFill"].is_string()) {
-		s.headerFill = parseEntityRef(e, "headerFill", j["headerFill"].get<std::string>());
+		s.headerFill = parseEntityRef(reg, e, "headerFill", j["headerFill"].get<std::string>());
 	}
 	if (j.contains("rowStripeFill") && j["rowStripeFill"].is_string()) {
-		s.rowStripeFill = parseEntityRef(e, "rowStripeFill", j["rowStripeFill"].get<std::string>());
+		s.rowStripeFill = parseEntityRef(reg, e, "rowStripeFill", j["rowStripeFill"].get<std::string>());
 	}
 	if (j.contains("cellInk") && j["cellInk"].is_string()) {
-		s.cellInk = parseEntityRef(e, "cellInk", j["cellInk"].get<std::string>());
+		s.cellInk = parseEntityRef(reg, e, "cellInk", j["cellInk"].get<std::string>());
 	}
 	if (j.contains("headerInk") && j["headerInk"].is_string()) {
-		s.headerInk = parseEntityRef(e, "headerInk", j["headerInk"].get<std::string>());
+		s.headerInk = parseEntityRef(reg, e, "headerInk", j["headerInk"].get<std::string>());
 	}
 	reg.emplace_or_replace<ecs::CLayoutTableStyle>(e, std::move(s));
 	return true;
@@ -788,13 +785,13 @@ bool serializeAppliedObjectStyle(entt::registry& reg, entt::entity e, ordered_js
 bool deserializeAppliedObjectStyle(entt::registry& reg, entt::entity e, const ordered_json& j) {
 	ecs::CLayoutAppliedObjectStyle a;
 	if (j.contains("style") && j["style"].is_string()) {
-		a.style = parseEntityRef(e, "style", j["style"].get<std::string>());
+		a.style = parseEntityRef(reg, e, "style", j["style"].get<std::string>());
 	}
 	if (j.contains("fillPaint") && j["fillPaint"].is_string()) {
-		a.fillPaint = parseEntityRef(e, "fillPaint", j["fillPaint"].get<std::string>());
+		a.fillPaint = parseEntityRef(reg, e, "fillPaint", j["fillPaint"].get<std::string>());
 	}
 	if (j.contains("strokePaint") && j["strokePaint"].is_string()) {
-		a.strokePaint = parseEntityRef(e, "strokePaint", j["strokePaint"].get<std::string>());
+		a.strokePaint = parseEntityRef(reg, e, "strokePaint", j["strokePaint"].get<std::string>());
 	}
 	reg.emplace_or_replace<ecs::CLayoutAppliedObjectStyle>(e, a);
 	return true;
@@ -881,7 +878,6 @@ bool deserializeLink(entt::registry& reg, entt::entity e, const ordered_json& j)
 } // namespace
 
 void registerSerializers(project::ComponentSerializerRegistry& registry) {
-	clearPending();
 	addSerializer<ecs::CLayoutMaster>(registry, "LayoutMaster", "rig.layout.master",
 									  serializeMaster, deserializeMaster);
 	// remapViaEntityIdMap walks every layout component in one pass, so it hangs
@@ -928,7 +924,11 @@ void resolveContractRefs(entt::registry& reg,
 		auto it = idMap.find(id);
 		return it == idMap.end() ? entt::null : it->second;
 	};
-	for (const auto& ref : pending()) {
+	const auto* staged = reg.ctx().find<LayoutPendingRefs>();
+	if (staged == nullptr) {
+		return;
+	}
+	for (const auto& ref : staged->refs) {
 		const auto target = lookup(ref.id);
 		if (target == entt::null || !reg.valid(ref.owner)) {
 			continue;
@@ -1001,7 +1001,7 @@ void resolveContractRefs(entt::registry& reg,
 			}
 		}
 	}
-	clearPending();
+	reg.ctx().erase<LayoutPendingRefs>();
 }
 
 } // namespace layout
