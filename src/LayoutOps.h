@@ -34,9 +34,21 @@ void beginSectionOnPage(MEcs& ecs, entt::entity page, const std::string& name, i
 /**
  * @brief Assign @p master to pages in [fromIdx, toIdx] (0-based document indices).
  * @details Pass `entt::null` for explicit [None] — no master chrome; stamps clear
- * on the next `instantiateMasters`.
+ * on the next `instantiateMasters`. Re-apply clears local overrides on the range.
  */
 void applyMasterToPageRange(MEcs& ecs, entt::entity master, int fromIdx, int toIdx);
+
+/** @brief Destroy overridden master items on @p page (before restamp). */
+void clearMasterOverridesOnPage(MEcs& ecs, entt::entity page);
+
+/**
+ * @brief InDesign Ctrl+Shift+click: detach a regenerable stamp into an authored override.
+ * @return false when @p stamp is not a master stamp.
+ */
+bool overrideMasterStamp(MEcs& ecs, entt::entity stamp);
+
+/** @brief True for regenerable bake+master-item stamps (not overrides). */
+bool isRegenerableMasterStamp(MEcs& ecs, entt::entity e);
 entt::entity firstStoryFlow(MEcs& ecs);
 entt::entity insertStoryTable(MEcs& ecs, int rows, int cols, int headerRows,
 							  entt::entity afterBlock, entt::entity page);

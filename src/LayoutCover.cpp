@@ -14,6 +14,7 @@
 #include "CDrawStyle.h"
 #include "CLayout.h"
 #include "CLine.h"
+#include "CBookBinding.h"
 #include "CPage.h"
 #include "CProject.h"
 #include "CRelationship.h"
@@ -464,6 +465,34 @@ float convertCoverMeasure(float value, CoverUnit from, CoverUnit to) {
 	return fromMm(toMm(value, from), to);
 }
 
+float computedSpine(unsigned pageCount, const ecs::CBookBinding& binding, CoverUnit outUnit) {
+	const CoverUnit from = (binding.caliperUnit == ecs::BookCaliperUnit::In) ? CoverUnit::Inch
+																			: CoverUnit::Mm;
+	float spineInCaliper = 0.f;
+	if (binding.hasSpineOverride) {
+		spineInCaliper = std::max(0.f, binding.spineOverride);
+	} else {
+		const unsigned pages = std::max(0u, pageCount);
+		spineInCaliper = (static_cast<float>(pages) * 0.5f) * std::max(0.f, binding.paperCaliper);
+		if (binding.form == ecs::BookBindingForm::Case) {
+			spineInCaliper += 2.f * std::max(0.f, binding.boardThickness);
+		}
+	}
+	return convertCoverMeasure(spineInCaliper, from, outUnit);
+}
+
+void applyBindingToCoverSpec(CoverSpec& spec, unsigned pageCount,
+							 const ecs::CBookBinding& binding) {
+	const CoverUnit from = (binding.caliperUnit == ecs::BookCaliperUnit::In) ? CoverUnit::Inch
+																			: CoverUnit::Mm;
+	auto toSpec = [&](float v) { return convertCoverMeasure(v, from, spec.unit); };
+	spec.spine = computedSpine(pageCount, binding, spec.unit);
+	spec.hinge = toSpec(binding.hinge);
+	spec.wrap = toSpec(binding.wrap);
+	spec.flap = toSpec(binding.flap);
+	spec.fold = toSpec(binding.fold);
+}
+
 void applyCoverPreset(CoverSpec &spec, int preset) {
 	switch (preset) {
 	case 1: // Trade paperback (in)
@@ -676,6 +705,32 @@ void convertCoverSpec(CoverSpec &spec, CoverUnit to) {
 }
 
 bool coverResolveGoldens(std::string &fail) {
+	{
+		ecs::CBookBinding b;
+		b.paperCaliper = 0.75f;
+		b.caliperUnit = ecs::BookCaliperUnit::Mm;
+		b.form = ecs::BookBindingForm::Paperback;
+		const float spine = computedSpine(32, b, CoverUnit::Mm);
+		if (std::fabs(spine - 12.f) > 0.05f) {
+			fail = "computedSpine 32pp×0.75mm expected 12mm, got " + std::to_string(spine);
+			return false;
+		}
+		b.hasSpineOverride = true;
+		b.spineOverride = 9.5f;
+		const float over = computedSpine(32, b, CoverUnit::Mm);
+		if (std::fabs(over - 9.5f) > 0.05f) {
+			fail = "computedSpine override expected 9.5mm, got " + std::to_string(over);
+			return false;
+		}
+		b.hasSpineOverride = false;
+		b.form = ecs::BookBindingForm::Case;
+		b.boardThickness = 1.5f;
+		const float caseSpine = computedSpine(32, b, CoverUnit::Mm);
+		if (std::fabs(caseSpine - 15.f) > 0.05f) {
+			fail = "computedSpine case expected 15mm, got " + std::to_string(caseSpine);
+			return false;
+		}
+	}
 	{
 		CoverSpec s;
 		s.width = 129.f;

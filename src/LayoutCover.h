@@ -19,6 +19,9 @@
 namespace rigkit {
 
 class MEcs;
+namespace ecs {
+struct CBookBinding;
+}
 
 namespace layout {
 
@@ -110,6 +113,21 @@ struct CoverBuildResult {
 	std::string title;
 	CoverBuildMode mode = CoverBuildMode::Flat;
 };
+
+/**
+ * @brief Spine width from page count + binding (plan §7.1 / `rig.book.binding`).
+ * @details `spine = pageCount/2 × paperCaliper` (+ `2×boardThickness` when form is
+ * case). Uses `spineOverride` when set. Result is expressed in @p outUnit.
+ */
+float computedSpine(unsigned pageCount, const ecs::CBookBinding& binding, CoverUnit outUnit);
+
+/**
+ * @brief Copy hinge/wrap/flap/fold from binding and set @p spec.spine via computedSpine.
+ * @details Does not change trim width/height/bleed. Clears override only when calling
+ * with useOverride=false semantics: if binding.hasSpineOverride, that value wins.
+ */
+void applyBindingToCoverSpec(CoverSpec& spec, unsigned pageCount,
+							 const ecs::CBookBinding& binding);
 
 /** @brief Resolve panel widths from the typed measurements (no ECS access). */
 CoverResolved resolveCover(CoverSpec spec);

@@ -2376,6 +2376,7 @@ int stampChromeFlow(MEcs& ecs, ComposeContext& cx, TextMeasure* measure, entt::e
 		auto e = placeText(ecs, cx, page, x, cursorY, text, vis, size, fallbackFont, measure,
 						   entt::null, block, pose);
 		ecs.addComponent(e, CLayoutMasterItem{1});
+		ecs.addComponent(e, CLayoutMasterSource{child, false});
 		++made;
 		cursorY += lead + after;
 	}
@@ -2415,6 +2416,19 @@ int instantiateMasters(MEcs& ecs, TextMeasure* measure) {
 		masterKids.push_back(child);
 	}
 
+	auto pageHasOverride = [&](entt::entity page, entt::entity source) {
+		for (auto e : ecs.view<CLayoutMasterSource, ecs::CRelationship>()) {
+			const auto& src = ecs.getComponent<CLayoutMasterSource>(e);
+			if (!src.overridden || src.source != source) {
+				continue;
+			}
+			if (ecs.getComponent<ecs::CRelationship>(e).parent == page) {
+				return true;
+			}
+		}
+		return false;
+	};
+
 	for (auto page : docPages) {
 		const auto master = masterForPage(ecs, page);
 		if (master == entt::null) {
@@ -2430,6 +2444,9 @@ int instantiateMasters(MEcs& ecs, TextMeasure* measure) {
 				continue;
 			}
 			if (isMasterPage(ecs, child) || ecs.hasComponent<ecs::CPage>(child)) {
+				continue;
+			}
+			if (pageHasOverride(page, child)) {
 				continue;
 			}
 			if (ecs.hasComponent<ecs::CStoryFlow>(child)) {
@@ -2449,6 +2466,7 @@ int instantiateMasters(MEcs& ecs, TextMeasure* measure) {
 			ecs.addComponent(stamp, ecs::CRelationship{page});
 			ecs.addComponent(stamp, CLayoutBake{});
 			ecs.addComponent(stamp, CLayoutMasterItem{});
+			ecs.addComponent(stamp, CLayoutMasterSource{child, false});
 
 			if (ecs.hasComponent<ecs::CTransform>(child)) {
 				ecs.addComponent(stamp, ecs.getComponent<ecs::CTransform>(child));

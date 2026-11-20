@@ -207,6 +207,47 @@ void beginSectionOnPage(MEcs& ecs, entt::entity page, const std::string& name, i
 	}
 }
 
+void clearMasterOverridesOnPage(MEcs& ecs, entt::entity page) {
+	std::vector<entt::entity> doomed;
+	for (auto e : ecs.view<CLayoutMasterSource, ecs::CRelationship>()) {
+		if (!ecs.getComponent<CLayoutMasterSource>(e).overridden) {
+			continue;
+		}
+		if (ecs.getComponent<ecs::CRelationship>(e).parent == page) {
+			doomed.push_back(e);
+		}
+	}
+	for (auto e : doomed) {
+		if (ecs.registry().valid(e)) {
+			ecs.destroyEntity(e);
+		}
+	}
+}
+
+bool overrideMasterStamp(MEcs& ecs, entt::entity stamp) {
+	if (!ecs.registry().valid(stamp) || !ecs.hasComponent<CLayoutMasterSource>(stamp)) {
+		return false;
+	}
+	auto& src = ecs.getComponent<CLayoutMasterSource>(stamp);
+	if (src.overridden) {
+		return true;
+	}
+	// Drop regenerable tags; keep geometry as authored. Next instantiateMasters
+	// skips this source on the page.
+	if (ecs.hasComponent<CLayoutBake>(stamp)) {
+		ecs.removeComponent<CLayoutBake>(stamp);
+	}
+	if (ecs.hasComponent<CLayoutMasterItem>(stamp)) {
+		ecs.removeComponent<CLayoutMasterItem>(stamp);
+	}
+	src.overridden = true;
+	return true;
+}
+
+bool isRegenerableMasterStamp(MEcs& ecs, entt::entity e) {
+	return ecs.hasComponent<CLayoutBake>(e) && ecs.hasComponent<CLayoutMasterItem>(e);
+}
+
 void applyMasterToPageRange(MEcs& ecs, entt::entity master, int fromIdx, int toIdx) {
 	// null master = explicit [None]: no master chrome on the range.
 	if (master != entt::null && !ecs.hasComponent<ecs::CLayoutMaster>(master)) {
@@ -221,6 +262,8 @@ void applyMasterToPageRange(MEcs& ecs, entt::entity master, int fromIdx, int toI
 			continue;
 		}
 		const auto page = pages[static_cast<size_t>(i)];
+		// Re-applying a master restores stamps (InDesign: drag master onto page).
+		clearMasterOverridesOnPage(ecs, page);
 		if (ecs.hasComponent<ecs::CLayoutAppliedMaster>(page)) {
 			ecs.getComponent<ecs::CLayoutAppliedMaster>(page).master = master;
 		} else {

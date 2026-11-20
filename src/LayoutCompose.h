@@ -92,6 +92,18 @@ struct CLayoutMasterItem {
 };
 
 /**
+ * @brief Links a document-page stamp (or override) to its master child.
+ * @details Regenerable stamps carry this plus `CLayoutBake`. InDesign-style
+ * Ctrl+Shift override drops bake and sets `overridden` so restamp skips that
+ * source on the page.
+ */
+struct CLayoutMasterSource {
+	static constexpr bool kNoProperties = true;
+	entt::entity source{entt::null};
+	bool overridden = false;
+};
+
+/**
  * @brief Live token on master (or stamped) text - fulfillment, not a Contract schema.
  * @details `{{page}}` / `{{pageCount}}` / `{{title}}` / `{{section}}` in `CText` also resolve.
  */

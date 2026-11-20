@@ -32,6 +32,7 @@ void rigLayout::setup() {
 	// Bake markers (CLayoutBake / CLayoutOverflowPage / CLayoutMasterItem) are
 	// transient engine state: component types only, never named in the catalog.
 	ecs->registerComponent<layout::CLayoutTextVariable>("LayoutTextVariable", true);
+	ecs->registerComponent<layout::CLayoutMasterSource>("LayoutMasterSource", true);
 	if (auto* doc = getPack<rigProject>("rigProject")) {
 		layout::registerSerializers(doc->serializer().registry());
 		story::registerSerializers(doc->serializer().registry());

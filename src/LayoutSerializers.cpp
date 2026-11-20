@@ -3,6 +3,7 @@
 #include "AddSerializer.h"
 #include "CLayout.h"
 #include "EntityIdRemap.h"
+#include "LayoutCompose.h"
 #include "ProjectJson.h"
 
 #include <glm/glm.hpp>
@@ -933,6 +934,30 @@ void registerSerializers(project::ComponentSerializerRegistry& registry) {
 		registry, "LayoutAppliedObjectStyle", "rig.layout.applied_object_style",
 		serializeAppliedObjectStyle, deserializeAppliedObjectStyle);
 	addSerializer<ecs::CLink>(registry, "Link", "rig.layout.link", serializeLink, deserializeLink);
+	// Only overridden master items persist; regenerable stamps are rebuilt.
+	addSerializer<CLayoutMasterSource>(
+		registry, "LayoutMasterSource", "x.rigkit.layout.master_source",
+		[](entt::registry& reg, entt::entity e, ordered_json& j) {
+			if (!reg.all_of<CLayoutMasterSource>(e)) {
+				return false;
+			}
+			const auto& s = reg.get<CLayoutMasterSource>(e);
+			if (!s.overridden) {
+				return false;
+			}
+			writeEntity(j, "source", s.source);
+			j["overridden"] = true;
+			return true;
+		},
+		[](entt::registry& reg, entt::entity e, const ordered_json& j) {
+			CLayoutMasterSource s;
+			s.overridden = j.value("overridden", true);
+			if (j.contains("source") && j["source"].is_string()) {
+				s.source = parseEntityRef(reg, e, "source", j["source"].get<std::string>());
+			}
+			reg.emplace_or_replace<CLayoutMasterSource>(e, s);
+			return true;
+		});
 }
 
 void resolveContractRefs(entt::registry& reg,
