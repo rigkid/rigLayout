@@ -11,6 +11,9 @@ namespace story {
 /** @brief Register story codecs on a rigProject registry. */
 void registerSerializers(project::ComponentSerializerRegistry& registry);
 
+/// Drop any staged story entity refs left on @p reg (call at load start).
+void clearPendingRefs(entt::registry& reg);
+
 /**
  * @brief Resolve Contract string entity ids stashed during deserialize.
  * @details Staged on the loading registry, not in a process-wide list. The project registry

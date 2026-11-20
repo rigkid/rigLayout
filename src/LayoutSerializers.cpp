@@ -25,8 +25,8 @@ struct PendingRef {
 	size_t index = 0;
 };
 
-/// Refs staged by one load. Lives in the loading registry's context (so it is per document,
-/// never process-wide) and is erased once resolveContractRefs has run.
+/// Refs staged by one load. Lives in the loading registry's context (per registry,
+/// never process-wide). Cleared at load start and erased once resolveContractRefs has run.
 struct LayoutPendingRefs {
 	std::vector<PendingRef> refs;
 };
@@ -877,6 +877,8 @@ bool deserializeLink(entt::registry& reg, entt::entity e, const ordered_json& j)
 
 } // namespace
 
+void clearPendingRefs(entt::registry& reg) { reg.ctx().erase<LayoutPendingRefs>(); }
+
 void registerSerializers(project::ComponentSerializerRegistry& registry) {
 	addSerializer<ecs::CLayoutMaster>(registry, "LayoutMaster", "rig.layout.master",
 									  serializeMaster, deserializeMaster);
@@ -885,7 +887,7 @@ void registerSerializers(project::ComponentSerializerRegistry& registry) {
 	addSerializer<ecs::CLayoutAppliedMaster>(registry, "LayoutAppliedMaster",
 											 "rig.layout.applied_master", serializeAppliedMaster,
 											 deserializeAppliedMaster, remapViaEntityIdMap, {},
-											 resolveContractRefs);
+											 resolveContractRefs, clearPendingRefs);
 	addSerializer<ecs::CLayoutFacing>(registry, "LayoutFacing", "rig.layout.facing",
 									  serializeFacing, deserializeFacing);
 	addSerializer<ecs::CLayoutChrome>(registry, "LayoutChrome", "rig.layout.chrome",

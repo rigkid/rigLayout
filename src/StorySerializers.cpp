@@ -26,8 +26,8 @@ struct PendingRef {
 	size_t subIndex = 0; ///< nested (e.g. cell block)
 };
 
-/// Refs staged by one load. Lives in the loading registry's context (so it is per document,
-/// never process-wide) and is erased once resolveContractRefs has run.
+/// Refs staged by one load. Lives in the loading registry's context (per registry,
+/// never process-wide). Cleared at load start and erased once resolveContractRefs has run.
 struct StoryPendingRefs {
 	std::vector<PendingRef> refs;
 };
@@ -391,11 +391,13 @@ void remapViaEntityIdMap(entt::registry& reg, const EntityIdMap& idMap) {
 
 } // namespace
 
+void clearPendingRefs(entt::registry& reg) { reg.ctx().erase<StoryPendingRefs>(); }
+
 void registerSerializers(project::ComponentSerializerRegistry& registry) {
 	addSerializer<ecs::CStoryParagraphStyle>(registry, "StoryParagraphStyle",
 											 "rig.story.paragraph_style", serializeParagraphStyle,
 											 deserializeParagraphStyle, remapViaEntityIdMap, {},
-											 resolveContractRefs);
+											 resolveContractRefs, clearPendingRefs);
 	addSerializer<ecs::CStoryCharacterStyle>(registry, "StoryCharacterStyle",
 											 "rig.story.character_style", serializeCharacterStyle,
 											 deserializeCharacterStyle);
