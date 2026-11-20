@@ -53,10 +53,10 @@ bool serializeMaster(entt::registry& reg, entt::entity e, ordered_json& j) {
 		return false;
 	}
 	const int side = reg.get<ecs::CLayoutMaster>(e).side;
-	if (side == 0) {
-		j["side"] = "left";
-	} else if (side == 1) {
-		j["side"] = "right";
+	static const char* const kSide[] = {"left",  "right", "single", "back",
+										"spine", "front", "flap",	"bind"};
+	if (side >= 0 && side < 8) {
+		j["side"] = kSide[side];
 	} else {
 		j["side"] = "single";
 	}
@@ -70,6 +70,16 @@ bool deserializeMaster(entt::registry& reg, entt::entity e, const ordered_json& 
 		m.side = 0;
 	} else if (side == "right") {
 		m.side = 1;
+	} else if (side == "back") {
+		m.side = 3;
+	} else if (side == "spine") {
+		m.side = 4;
+	} else if (side == "front") {
+		m.side = 5;
+	} else if (side == "flap") {
+		m.side = 6;
+	} else if (side == "bind") {
+		m.side = 7;
 	} else {
 		m.side = 2;
 	}
@@ -101,6 +111,9 @@ bool serializeFacing(entt::registry& reg, entt::entity e, ordered_json& j) {
 	const auto& f = reg.get<ecs::CLayoutFacing>(e);
 	j["enabled"] = f.enabled;
 	j["binding"] = (f.binding == 1) ? "right" : "left";
+	if (f.allPagesSpread) {
+		j["spread"] = "all";
+	}
 	return true;
 }
 
@@ -109,6 +122,8 @@ bool deserializeFacing(entt::registry& reg, entt::entity e, const ordered_json& 
 	f.enabled = j.value("enabled", true);
 	const std::string b = j.value("binding", std::string("left"));
 	f.binding = (b == "right") ? 1 : 0;
+	const std::string spread = j.value("spread", std::string("pairs"));
+	f.allPagesSpread = (spread == "all");
 	reg.emplace_or_replace<ecs::CLayoutFacing>(e, f);
 	return true;
 }

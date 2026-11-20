@@ -2,9 +2,15 @@
 
 /**
  * @file
- * @brief Cover measurement model: resolve panels from printer-style numbers, build a flat sheet.
+ * @brief Cover measurement model: resolve panels from printer-style numbers, build a sheet.
  * @details Type the numbers you have. Plus/minus says whether a value already contains its
- * neighbour (printer templates are messy). Build writes one flat page with panel guides.
+ * neighbour (printer templates are messy). Build supports a single flat sheet (POD upload)
+ * or one page per panel as an N-leaf spread (Back|Spine|Front) for spine edits and masters.
+ *
+ * Resolve order matches CoverBuilder `resolveSizes` (SharedTools.jsxinc): wrap → fold →
+ * hinge → quarter-bind. Panel order matches `createBlueprint`. RigKit adds validation JS
+ * did not (wrap/fold/binding overflow). InclBleed with wrap < bleed errors here; JS left
+ * bleed unchanged.
  */
 
 #include <string>
@@ -40,6 +46,13 @@ enum class FoldMode { OnFlap = 0, AddToFlap = 1, FromWidth = 2 };
  */
 enum class BindMode { Flaps = 0, BindingExcl = 1, BindingIncl = 2 };
 
+/**
+ * @brief How buildCover lays out the resolved panels.
+ * @details Flat = one wide page (POD). Spread = one page per panel, facing
+ * allPagesSpread (default for spine wraps).
+ */
+enum class CoverBuildMode { Flat = 0, Spread = 1 };
+
 struct CoverSpec {
 	std::string name = "Cover";
 	CoverUnit unit = CoverUnit::Mm;
@@ -53,9 +66,12 @@ struct CoverSpec {
 	WrapMode wrapMode = WrapMode::AddToBleed;
 	float flapOrBind = 0.f;
 	BindMode bindMode = BindMode::Flaps;
+	/// Extra flaps when @c bindMode is BindingExcl / BindingIncl (CoverBuilder keeps both).
+	float flap = 0.f;
 	float fold = 0.f;
 	FoldMode foldMode = FoldMode::AddToFlap;
 	float safety = 10.f;
+	CoverBuildMode buildMode = CoverBuildMode::Spread;
 };
 
 struct CoverPanel {
@@ -87,21 +103,35 @@ struct CoverBuildResult {
 	bool ok = false;
 	std::string error;
 	int panels = 0;
+	int pages = 0;
 	float sheetWidth = 0.f;
 	float sheetHeight = 0.f;
 	std::string unit;
 	std::string title;
+	CoverBuildMode mode = CoverBuildMode::Flat;
 };
 
 /** @brief Resolve panel widths from the typed measurements (no ECS access). */
 CoverResolved resolveCover(CoverSpec spec);
-/** @brief Write one flat cover sheet with panel guides into @p ecs. */
+/**
+ * @brief Write cover geometry into @p ecs (flat sheet or multi-page spread).
+ * @details Spread mode creates panel-role masters and sets facing allPagesSpread.
+ */
 CoverBuildResult buildCover(MEcs& ecs, const CoverSpec& spec, const std::string& fontPath);
 const char* coverUnitName(CoverUnit unit);
 float convertCoverMeasure(float value, CoverUnit from, CoverUnit to);
 void applyCoverPreset(CoverSpec& spec, int preset);
 /** @brief Re-express every measurement of @p spec in @p to. */
 void convertCoverSpec(CoverSpec& spec, CoverUnit to);
+
+/**
+ * @brief Table-driven resolveCover goldens (CoverBuilder + Relay presets).
+ * @return false and a message in @p fail when a case mismatches.
+ */
+bool coverResolveGoldens(std::string& fail);
+
+/** @brief CLayoutMaster.side for a cover panel label; -1 if not a cover role. */
+int coverMasterSideForLabel(const std::string& label);
 
 } // namespace layout
 } // namespace rigkit

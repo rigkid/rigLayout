@@ -182,8 +182,8 @@ bool isPlaceableImagePath(const std::string& path) {
 }
 
 const std::vector<std::string>& placeableImageExtensions() {
-	static const std::vector<std::string> exts = {".png",  ".jpg",  ".jpeg", ".tif",
-												  ".tiff", ".webp", ".gif",  ".bmp"};
+	static const std::vector<std::string> exts = {".png",  ".jpg",	".jpeg", ".tif",
+												  ".tiff", ".webp", ".gif",	 ".bmp"};
 	return exts;
 }
 
@@ -323,7 +323,8 @@ std::vector<PageFillSlot> planSpreadFillSlots(MEcs& ecs, std::vector<std::string
 	return slots;
 }
 
-entt::entity createSpreadFillFrame(MEcs& ecs, const PageFillSlot& slot, entt::entity documentLayer) {
+entt::entity createSpreadFillFrame(MEcs& ecs, const PageFillSlot& slot,
+								   entt::entity documentLayer) {
 	if (slot.page == entt::null || !ecs.hasComponent<ecs::CPage>(slot.page)) {
 		return entt::null;
 	}
@@ -398,8 +399,8 @@ void ensureGutterKeepOutGuides(MEcs& ecs, float keepOutInches) {
 	}
 	auto guideLayer = findDocumentLayerByName(ecs, "Guides");
 	if (guideLayer == entt::null) {
-		guideLayer = createDocumentLayer(ecs, "Guides", nextDocumentLayerOrder(ecs), 0.45f, 0.70f,
-										 0.55f);
+		guideLayer =
+			createDocumentLayer(ecs, "Guides", nextDocumentLayerOrder(ecs), 0.45f, 0.70f, 0.55f);
 		tagEntity(ecs, guideLayer, "guide");
 	} else if (!entityHasTag(ecs, guideLayer, "guide")) {
 		tagEntity(ecs, guideLayer, "guide");
@@ -480,16 +481,14 @@ bool textFrameInGutterKeepOut(MEcs& ecs, entt::entity frame, float keepOutInches
 }
 
 float imagePxPerLocal(MEcs& ecs, entt::entity e) {
-	const auto page = pageOf(ecs, e);
-	if (page != entt::null && ecs.hasComponent<ecs::CPage>(page)) {
-		const auto& pg = ecs.getComponent<ecs::CPage>(page);
-		if (pg.unit == "mm") {
-			return static_cast<float>(72.0 / 25.4);
-		}
-		if (pg.unit == "in") {
-			return 72.f;
-		}
+	const std::string unit = pageUnitOf(ecs, e);
+	if (unit == "mm") {
+		return static_cast<float>(72.0 / 25.4);
 	}
+	if (unit == "in") {
+		return 72.f;
+	}
+	// px / pt: one local unit is one PDF point.
 	return 1.f;
 }
 
@@ -589,15 +588,15 @@ std::vector<ImageRelink> relinkImageFrames(
 }
 
 std::vector<std::pair<entt::entity, std::string>> planRelinkFromFolder(MEcs& ecs,
-																		const std::string& folder) {
+																	   const std::string& folder) {
 	std::vector<std::pair<entt::entity, std::string>> assignments;
 	std::error_code ec;
 	if (folder.empty() || !fs::is_directory(fs::path(folder), ec)) {
 		return assignments;
 	}
 	std::unordered_map<std::string, std::string> byName;
-	for (fs::recursive_directory_iterator it(
-			 fs::path(folder), fs::directory_options::skip_permission_denied, ec),
+	for (fs::recursive_directory_iterator
+			 it(fs::path(folder), fs::directory_options::skip_permission_denied, ec),
 		 end;
 		 !ec && it != end; it.increment(ec)) {
 		std::error_code fileEc;

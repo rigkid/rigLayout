@@ -332,9 +332,19 @@ std::vector<entt::entity> spreadPages(MEcs& ecs, entt::entity page) {
 		return out;
 	}
 
+	bool allPages = false;
+	for (auto e : ecs.view<ecs::CLayoutFacing>()) {
+		allPages = ecs.getComponent<ecs::CLayoutFacing>(e).allPagesSpread;
+		break;
+	}
+	(void)binding;
+	if (allPages) {
+		// Cover wrap / gatefold: every document page is one N-leaf spread.
+		return pages;
+	}
+
 	// Default recto-first: index 0 alone; then pairs (1|2), (3|4), …
 	// Right binding keeps the same document pairing; hosts mirror placement on screen.
-	(void)binding;
 	if (idx == 0) {
 		out.push_back(pages[0]);
 		return out;
@@ -378,13 +388,6 @@ float spreadPageOffsetX(MEcs& ecs, const std::vector<entt::entity>& spread, entt
 	return 0.f;
 }
 
-namespace {
-
-bool acceptsObjectStyle(MEcs& ecs, entt::entity e) {
-	return ecs.hasComponent<ecs::CRectangle>(e) || ecs.hasComponent<ecs::CEllipse>(e) ||
-		   ecs.hasComponent<ecs::CLine>(e) || ecs.hasComponent<ecs::CPath>(e);
-}
-
 std::string pageUnitOf(MEcs& ecs, entt::entity e) {
 	entt::entity cur = e;
 	for (int i = 0; i < 8 && cur != entt::null && ecs.registry().valid(cur); ++i) {
@@ -411,6 +414,13 @@ std::string pageUnitOf(MEcs& ecs, entt::entity e) {
 		}
 	}
 	return "in";
+}
+
+namespace {
+
+bool acceptsObjectStyle(MEcs& ecs, entt::entity e) {
+	return ecs.hasComponent<ecs::CRectangle>(e) || ecs.hasComponent<ecs::CEllipse>(e) ||
+		   ecs.hasComponent<ecs::CLine>(e) || ecs.hasComponent<ecs::CPath>(e);
 }
 
 float pointsToPage(const std::string& unit, float pt) {

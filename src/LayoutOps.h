@@ -247,6 +247,9 @@ void ensureGutterKeepOutGuides(MEcs& ecs, float keepOutInches = 0.375f);
  */
 bool textFrameInGutterKeepOut(MEcs& ecs, entt::entity frame, float keepOutInches = -1.f);
 
+/** @brief Page length unit for @p e (walks to `CPage`, then `CProject::defaultUnit`). */
+std::string pageUnitOf(MEcs& ecs, entt::entity e);
+
 /** @brief Layout pixels per page-local unit for the page that owns @p e. */
 float imagePxPerLocal(MEcs& ecs, entt::entity e);
 
@@ -279,7 +282,7 @@ std::vector<ImageRelink> relinkImageFrames(
 
 /** @brief Match missing image links to same-named files under @p folder. Changes nothing. */
 std::vector<std::pair<entt::entity, std::string>> planRelinkFromFolder(MEcs& ecs,
-																		const std::string& folder);
+																	   const std::string& folder);
 
 /** @brief True for a story text frame or a rectangle carrying `CText`. */
 bool isTextFrameEntity(MEcs& ecs, entt::entity e);

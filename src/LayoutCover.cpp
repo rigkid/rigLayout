@@ -6,11 +6,13 @@
 #include <cstring>
 #include <spdlog/spdlog.h>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "ecs/MEcs.h"
 #include "CAssetRef.h"
 #include "CDrawStyle.h"
+#include "CLayout.h"
 #include "CLine.h"
 #include "CPage.h"
 #include "CProject.h"
@@ -18,6 +20,7 @@
 #include "CText.h"
 #include "CTransform.h"
 #include "LayoutLayers.h"
+#include "LayoutOps.h"
 
 namespace rigkit {
 namespace layout {
@@ -76,13 +79,20 @@ void layoutPanels(CoverResolved &out) {
 	const bool flaps = out.flap > kEps;
 	const bool bind = out.binding > kEps;
 
+	// CoverBuilder createBlueprint order (L→R): outer flaps around QB stack.
 	if (spine) {
 		if (bind) {
+			if (flaps) {
+				addPanel(out.panels, "Flap", out.flap);
+			}
 			addPanel(out.panels, "Back", out.pageWidth);
 			addPanel(out.panels, "Bind", out.binding);
 			addPanel(out.panels, "Spine", out.spine);
 			addPanel(out.panels, "Bind", out.binding);
 			addPanel(out.panels, "Front", out.pageWidth);
+			if (flaps) {
+				addPanel(out.panels, "Flap", out.flap);
+			}
 		} else {
 			if (flaps) {
 				addPanel(out.panels, "Flap", out.flap);
@@ -129,9 +139,9 @@ entt::entity ensureFont(MEcs &ecs, const std::string &path) {
 	return e;
 }
 
-void placeText(MEcs &ecs, entt::entity page, entt::entity layer,
-							 float x, float y, const std::string &text, float fontSize,
-							 const glm::vec4 &rgba, entt::entity font) {
+void placeText(MEcs &ecs, entt::entity page, entt::entity layer, float x, float y,
+			   const std::string &text, float fontSize, const glm::vec4 &rgba,
+			   entt::entity font) {
 	auto e = ecs.createEntity("cover-label");
 	ecs::CText t;
 	t.text = text;
@@ -146,8 +156,8 @@ void placeText(MEcs &ecs, entt::entity page, entt::entity layer,
 	assignDocumentLayer(ecs, e, layer);
 }
 
-void placeLine(MEcs &ecs, entt::entity page, entt::entity layer,
-							 float x1, float y1, float x2, float y2, float stroke) {
+void placeLine(MEcs &ecs, entt::entity page, entt::entity layer, float x1, float y1,
+			   float x2, float y2, float stroke) {
 	auto e = ecs.createEntity("cover-guide");
 	ecs::CLine line;
 	line.x1 = x1;
@@ -166,7 +176,284 @@ void placeLine(MEcs &ecs, entt::entity page, entt::entity layer,
 	assignDocumentLayer(ecs, e, layer);
 }
 
+void seedPageInsets(ecs::CPage &sheet, const CoverResolved &resolved, size_t index,
+					size_t count, const std::string &label) {
+	const float safety = resolved.safety;
+	const float bleed = resolved.bleed;
+	sheet.marginTop = sheet.marginBottom = safety;
+	sheet.marginLeft = sheet.marginRight = safety;
+	sheet.bleedTop = sheet.bleedBottom = bleed;
+	sheet.bleedLeft = sheet.bleedRight = bleed;
+
+	const bool first = index == 0;
+	const bool last = index + 1 == count;
+	const bool spinePanel = label == "Spine";
+	const bool bindPanel = label == "Bind";
+	// Spine-facing gutters: no safety margin; bleed only on outer faces.
+	if (!first && (spinePanel || bindPanel || label == "Front" || label == "Back" ||
+				   label == "Flap")) {
+		sheet.marginLeft = 0.f;
+		sheet.bleedLeft = 0.f;
+	}
+	if (!last && (spinePanel || bindPanel || label == "Front" || label == "Back" ||
+				  label == "Flap")) {
+		sheet.marginRight = 0.f;
+		sheet.bleedRight = 0.f;
+	}
+	if (first) {
+		sheet.marginLeft = safety;
+		sheet.bleedLeft = bleed;
+	}
+	if (last) {
+		sheet.marginRight = safety;
+		sheet.bleedRight = bleed;
+	}
+	if (spinePanel) {
+		sheet.marginLeft = sheet.marginRight = 0.f;
+		sheet.bleedLeft = sheet.bleedRight = 0.f;
+	}
+}
+
+entt::entity ensureCoverMaster(MEcs &ecs, int side, const std::string &label,
+							   const CoverResolved &resolved, const std::string &unit) {
+	for (auto e : ecs.view<ecs::CLayoutMaster, ecs::CPage>()) {
+		if (ecs.getComponent<ecs::CLayoutMaster>(e).side == side) {
+			return e;
+		}
+	}
+	auto e = ecs.createEntity("master-" + label);
+	ecs::CLayoutMaster m;
+	m.side = side;
+	ecs.addComponent(e, m);
+	ecs::CPage page;
+	page.name = label;
+	page.index = -10 - side;
+	page.unit = unit;
+	page.width = (label == "Spine") ? resolved.spine
+				 : (label == "Bind") ? resolved.binding
+				 : (label == "Flap")	 ? resolved.flap
+									 : resolved.pageWidth;
+	page.height = resolved.pageHeight;
+	page.marginTop = page.marginBottom = resolved.safety;
+	page.marginLeft = page.marginRight = resolved.safety;
+	page.bleedTop = page.bleedRight = page.bleedBottom = page.bleedLeft = resolved.bleed;
+	ecs.addComponent(e, page);
+	return e;
+}
+
+void decorateFlatGuides(MEcs &ecs, entt::entity page, entt::entity guides,
+						const CoverResolved &resolved, entt::entity font) {
+	const float pt = (resolved.unit == CoverUnit::Mm)	  ? (25.4f / 72.f)
+					 : (resolved.unit == CoverUnit::Pt) ? 1.f
+														: (1.f / 72.f);
+	const float labelSize = 9.f * pt;
+	const float dimSize = 7.f * pt;
+	const float stroke = std::max(0.25f * pt, resolved.sheetWidth * 0.0008f);
+	const glm::vec4 ink{0.10f, 0.10f, 0.12f, 1.f};
+	const glm::vec4 mute{0.32f, 0.32f, 0.36f, 1.f};
+
+	for (const auto &panel : resolved.panels) {
+		if (panel.x > kEps) {
+			placeLine(ecs, page, guides, panel.x, 0.f, panel.x, resolved.sheetHeight,
+					  stroke);
+		}
+		const float labelW =
+			static_cast<float>(panel.label.size()) * labelSize * 0.52f;
+		const float cx = panel.x + (panel.width - labelW) * 0.5f;
+		placeText(ecs, page, guides, std::max(panel.x + dimSize, cx),
+				  resolved.safety * 0.35f, panel.label, labelSize, ink, font);
+
+		char dim[64];
+		if (resolved.unit == CoverUnit::Inch) {
+			std::snprintf(dim, sizeof(dim), "%.3f %s", panel.width,
+						  unitSuffix(resolved.unit));
+		} else {
+			std::snprintf(dim, sizeof(dim), "%.1f %s", panel.width,
+						  unitSuffix(resolved.unit));
+		}
+		const float dimW = static_cast<float>(std::strlen(dim)) * dimSize * 0.50f;
+		placeText(ecs, page, guides, panel.x + (panel.width - dimW) * 0.5f,
+				  resolved.sheetHeight - resolved.safety * 0.55f, dim, dimSize, mute,
+				  font);
+	}
+
+	auto guideX = [&](float x, float y0, float y1) {
+		if (x > kEps && x < resolved.sheetWidth - kEps) {
+			placeLine(ecs, page, guides, x, y0, x, y1, stroke);
+		}
+	};
+
+	if (resolved.hinge > kEps) {
+		for (const auto &panel : resolved.panels) {
+			if (panel.label == "Front") {
+				guideX(panel.x + resolved.hinge, 0.f, resolved.sheetHeight);
+			} else if (panel.label == "Back") {
+				guideX(panel.x + panel.width - resolved.hinge, 0.f,
+					   resolved.sheetHeight);
+			} else if (panel.label == "Bind") {
+				if (panel.x < resolved.sheetWidth * 0.5f) {
+					guideX(panel.x + panel.width - resolved.hinge, 0.f,
+						   resolved.sheetHeight);
+				} else {
+					guideX(panel.x + resolved.hinge, 0.f, resolved.sheetHeight);
+				}
+			}
+		}
+	}
+
+	if (resolved.fold > kEps) {
+		for (const auto &panel : resolved.panels) {
+			if (panel.label != "Flap") {
+				continue;
+			}
+			if (panel.x < resolved.sheetWidth * 0.5f) {
+				guideX(panel.x + panel.width - resolved.fold, 0.f,
+					   resolved.sheetHeight);
+			} else {
+				guideX(panel.x + resolved.fold, 0.f, resolved.sheetHeight);
+			}
+		}
+	}
+}
+
+CoverBuildResult buildFlat(MEcs &ecs, const CoverSpec &spec, const CoverResolved &resolved,
+						   const std::string &fontPath) {
+	CoverBuildResult result;
+	auto project = ecs.createEntity("project");
+	ecs::CProject meta;
+	meta.title = spec.name.empty() ? "Cover" : spec.name;
+	meta.defaultUnit = unitSuffix(resolved.unit);
+	ecs.addComponent(project, meta);
+
+	auto page = ecs.createEntity("page-0");
+	ecs::CPage sheet;
+	sheet.name = "Cover";
+	sheet.index = 0;
+	sheet.unit = meta.defaultUnit;
+	sheet.width = resolved.sheetWidth;
+	sheet.height = resolved.sheetHeight;
+	sheet.marginTop = sheet.marginBottom = resolved.safety;
+	sheet.marginLeft = sheet.marginRight = resolved.safety;
+	sheet.bleedTop = sheet.bleedRight = sheet.bleedBottom = sheet.bleedLeft =
+		resolved.bleed;
+	ecs.addComponent(page, sheet);
+
+	const auto font = ensureFont(ecs, fontPath);
+	auto guides =
+		createDocumentLayer(ecs, "Cover Guides", 0, 0.55f, 0.45f, 0.70f);
+	tagEntity(ecs, guides, "guide");
+	decorateFlatGuides(ecs, page, guides, resolved, font);
+
+	result.ok = true;
+	result.panels = static_cast<int>(resolved.panels.size());
+	result.pages = 1;
+	result.sheetWidth = resolved.sheetWidth;
+	result.sheetHeight = resolved.sheetHeight;
+	result.unit = unitSuffix(resolved.unit);
+	result.title = meta.title;
+	result.mode = CoverBuildMode::Flat;
+	return result;
+}
+
+CoverBuildResult buildSpread(MEcs &ecs, const CoverSpec &spec,
+							 const CoverResolved &resolved, const std::string &fontPath) {
+	CoverBuildResult result;
+	(void)fontPath;
+	auto project = ecs.createEntity("project");
+	ecs::CProject meta;
+	meta.title = spec.name.empty() ? "Cover" : spec.name;
+	meta.defaultUnit = unitSuffix(resolved.unit);
+	ecs.addComponent(project, meta);
+
+	ecs::CLayoutFacing facing;
+	facing.enabled = true;
+	facing.binding = 0;
+	facing.allPagesSpread = true;
+	ecs.addComponent(project, facing);
+
+	std::unordered_map<int, entt::entity> mastersBySide;
+	const size_t count = resolved.panels.size();
+	for (size_t i = 0; i < count; ++i) {
+		const auto &panel = resolved.panels[i];
+		const int side = coverMasterSideForLabel(panel.label);
+		if (side >= 0 && mastersBySide.find(side) == mastersBySide.end()) {
+			mastersBySide[side] =
+				ensureCoverMaster(ecs, side, panel.label, resolved, meta.defaultUnit);
+		}
+
+		auto page = ecs.createEntity("page-" + std::to_string(i));
+		ecs::CPage sheet;
+		sheet.name = panel.label;
+		sheet.index = static_cast<int>(i);
+		sheet.unit = meta.defaultUnit;
+		sheet.width = panel.width;
+		sheet.height = resolved.pageHeight;
+		seedPageInsets(sheet, resolved, i, count, panel.label);
+		ecs.addComponent(page, sheet);
+
+		if (side >= 0) {
+			ecs.addComponent(page, ecs::CLayoutAppliedMaster{mastersBySide[side]});
+		}
+	}
+
+	result.ok = true;
+	result.panels = static_cast<int>(resolved.panels.size());
+	result.pages = result.panels;
+	result.sheetWidth = resolved.sheetWidth;
+	result.sheetHeight = resolved.sheetHeight;
+	result.unit = unitSuffix(resolved.unit);
+	result.title = meta.title;
+	result.mode = CoverBuildMode::Spread;
+	return result;
+}
+
+bool expectPanels(const CoverResolved &r, const std::vector<std::string> &labels,
+				  const std::vector<float> &widths, float sheetW, float sheetH,
+				  std::string &fail, const char *name) {
+	if (!r.ok) {
+		fail = std::string(name) + ": resolve failed: " + r.error;
+		return false;
+	}
+	if (r.panels.size() != labels.size()) {
+		fail = std::string(name) + ": expected " + std::to_string(labels.size()) +
+			   " panels, got " + std::to_string(r.panels.size());
+		return false;
+	}
+	for (size_t i = 0; i < labels.size(); ++i) {
+		if (r.panels[i].label != labels[i] ||
+			std::abs(r.panels[i].width - widths[i]) > 0.02f) {
+			fail = std::string(name) + ": panel " + std::to_string(i) + " mismatch";
+			return false;
+		}
+	}
+	if (std::abs(r.sheetWidth - sheetW) > 0.02f ||
+		std::abs(r.sheetHeight - sheetH) > 0.02f) {
+		fail = std::string(name) + ": sheet size mismatch";
+		return false;
+	}
+	return true;
+}
+
 } // namespace
+
+int coverMasterSideForLabel(const std::string &label) {
+	if (label == "Back") {
+		return 3;
+	}
+	if (label == "Spine") {
+		return 4;
+	}
+	if (label == "Front") {
+		return 5;
+	}
+	if (label == "Flap") {
+		return 6;
+	}
+	if (label == "Bind") {
+		return 7;
+	}
+	return -1;
+}
 
 const char *coverUnitName(CoverUnit unit) { return unitSuffix(unit); }
 
@@ -237,7 +524,7 @@ void applyCoverPreset(CoverSpec &spec, int preset) {
 		spec.safety = 10.f;
 		spec.name = "Front";
 		break;
-	default: // B-format paperback
+	default: // Paperback wrap (not CoverBuilder factory PP-B, which has spine 0)
 		spec.unit = CoverUnit::Mm;
 		spec.width = 129.f;
 		spec.height = 198.f;
@@ -271,9 +558,10 @@ CoverResolved resolveCover(CoverSpec spec) {
 		flap = std::max(0.f, spec.flapOrBind);
 	} else {
 		binding = std::max(0.f, spec.flapOrBind);
+		flap = std::max(0.f, spec.flap);
 	}
 
-	// Faithful CoverBuilder resolveSizes.
+	// CoverBuilder resolveSizes (SharedTools.jsxinc): wrap → fold → hinge → QB.
 	if (spec.wrapMode == WrapMode::FromBleed) {
 		if (wrap > bleed + kEps) {
 			out.error = "Can't subtract wrap from bleed";
@@ -281,6 +569,7 @@ CoverResolved resolveCover(CoverSpec spec) {
 		}
 		bleed -= wrap;
 	} else if (spec.wrapMode == WrapMode::InclBleed) {
+		// Stricter than JS: wrap < bleed is an error (JS left bleed unchanged).
 		if (wrap + kEps < bleed) {
 			out.error = "Wrap (incl. bleed) must be at least bleed";
 			return out;
@@ -345,121 +634,25 @@ CoverResolved resolveCover(CoverSpec spec) {
 }
 
 CoverBuildResult buildCover(MEcs &ecs, const CoverSpec &spec,
-														const std::string &fontPath) {
+							const std::string &fontPath) {
 	CoverBuildResult result;
 	const CoverResolved resolved = resolveCover(spec);
 	if (!resolved.ok) {
 		result.error =
-				resolved.error.empty() ? "Could not resolve cover" : resolved.error;
+			resolved.error.empty() ? "Could not resolve cover" : resolved.error;
 		return result;
 	}
 
-	auto project = ecs.createEntity("project");
-	ecs::CProject meta;
-	meta.title = spec.name.empty() ? "Cover" : spec.name;
-	meta.defaultUnit = unitSuffix(resolved.unit);
-	ecs.addComponent(project, meta);
-
-	auto page = ecs.createEntity("page-0");
-	ecs::CPage sheet;
-	sheet.name = "Cover";
-	sheet.index = 0;
-	sheet.unit = meta.defaultUnit;
-	sheet.width = resolved.sheetWidth;
-	sheet.height = resolved.sheetHeight;
-	sheet.marginTop = sheet.marginBottom = resolved.safety;
-	sheet.marginLeft = sheet.marginRight = resolved.safety;
-	sheet.bleedTop = sheet.bleedRight = sheet.bleedBottom = sheet.bleedLeft =
-			resolved.bleed;
-	ecs.addComponent(page, sheet);
-
-	const auto font = ensureFont(ecs, fontPath);
-	const float pt = (resolved.unit == CoverUnit::Mm)   ? (25.4f / 72.f)
-									 : (resolved.unit == CoverUnit::Pt) ? 1.f
-																											: (1.f / 72.f);
-	const float labelSize = 9.f * pt;
-	const float dimSize = 7.f * pt;
-	const float stroke = std::max(0.25f * pt, resolved.sheetWidth * 0.0008f);
-	const glm::vec4 ink{0.10f, 0.10f, 0.12f, 1.f};
-	const glm::vec4 mute{0.32f, 0.32f, 0.36f, 1.f};
-
-	// Screen-only panel chrome: POD/Press omit layers tagged `guide`.
-	auto guides = createDocumentLayer(ecs, "Cover Guides", 0,
-																										0.55f, 0.45f, 0.70f);
-	tagEntity(ecs, guides, "guide");
-
-	for (const auto &panel : resolved.panels) {
-		if (panel.x > kEps) {
-			placeLine(ecs, page, guides, panel.x, 0.f, panel.x, resolved.sheetHeight,
-								stroke);
-		}
-		const float labelW =
-				static_cast<float>(panel.label.size()) * labelSize * 0.52f;
-		const float cx = panel.x + (panel.width - labelW) * 0.5f;
-		placeText(ecs, page, guides, std::max(panel.x + dimSize, cx),
-							resolved.safety * 0.35f, panel.label, labelSize, ink, font);
-
-		char dim[64];
-		if (resolved.unit == CoverUnit::Inch) {
-			std::snprintf(dim, sizeof(dim), "%.3f %s", panel.width,
-										unitSuffix(resolved.unit));
-		} else {
-			std::snprintf(dim, sizeof(dim), "%.1f %s", panel.width,
-										unitSuffix(resolved.unit));
-		}
-		const float dimW = static_cast<float>(std::strlen(dim)) * dimSize * 0.50f;
-		placeText(ecs, page, guides, panel.x + (panel.width - dimW) * 0.5f,
-							resolved.sheetHeight - resolved.safety * 0.55f, dim, dimSize,
-							mute, font);
+	result = (spec.buildMode == CoverBuildMode::Spread)
+				 ? buildSpread(ecs, spec, resolved, fontPath)
+				 : buildFlat(ecs, spec, resolved, fontPath);
+	if (result.ok) {
+		spdlog::info("cover '{}' {}: {:.2f} x {:.2f} {} ({} panels, {} pages)",
+					 result.title,
+					 result.mode == CoverBuildMode::Spread ? "spread" : "flat",
+					 result.sheetWidth, result.sheetHeight, result.unit, result.panels,
+					 result.pages);
 	}
-
-	auto guideX = [&](float x, float y0, float y1) {
-		if (x > kEps && x < resolved.sheetWidth - kEps) {
-			placeLine(ecs, page, guides, x, y0, x, y1, stroke);
-		}
-	};
-
-	if (resolved.hinge > kEps) {
-		for (const auto &panel : resolved.panels) {
-			if (panel.label == "Front") {
-				guideX(panel.x + resolved.hinge, 0.f, resolved.sheetHeight);
-			} else if (panel.label == "Back") {
-				guideX(panel.x + panel.width - resolved.hinge, 0.f,
-							 resolved.sheetHeight);
-			} else if (panel.label == "Bind") {
-				if (panel.x < resolved.sheetWidth * 0.5f) {
-					guideX(panel.x + panel.width - resolved.hinge, 0.f,
-								 resolved.sheetHeight);
-				} else {
-					guideX(panel.x + resolved.hinge, 0.f, resolved.sheetHeight);
-				}
-			}
-		}
-	}
-
-	if (resolved.fold > kEps) {
-		for (const auto &panel : resolved.panels) {
-			if (panel.label != "Flap") {
-				continue;
-			}
-			if (panel.x < resolved.sheetWidth * 0.5f) {
-				guideX(panel.x + panel.width - resolved.fold, 0.f,
-							 resolved.sheetHeight);
-			} else {
-				guideX(panel.x + resolved.fold, 0.f, resolved.sheetHeight);
-			}
-		}
-	}
-
-	result.ok = true;
-	result.panels = static_cast<int>(resolved.panels.size());
-	result.sheetWidth = resolved.sheetWidth;
-	result.sheetHeight = resolved.sheetHeight;
-	result.unit = unitSuffix(resolved.unit);
-	result.title = meta.title;
-	spdlog::info("cover '{}': {:.2f} x {:.2f} {} ({} panels)",
-							 result.title, result.sheetWidth, result.sheetHeight, result.unit,
-							 result.panels);
 	return result;
 }
 
@@ -476,9 +669,191 @@ void convertCoverSpec(CoverSpec &spec, CoverUnit to) {
 	spec.hinge = conv(spec.hinge);
 	spec.wrap = conv(spec.wrap);
 	spec.flapOrBind = conv(spec.flapOrBind);
+	spec.flap = conv(spec.flap);
 	spec.fold = conv(spec.fold);
 	spec.safety = conv(spec.safety);
 	spec.unit = to;
+}
+
+bool coverResolveGoldens(std::string &fail) {
+	{
+		CoverSpec s;
+		s.width = 129.f;
+		s.height = 198.f;
+		s.spine = 0.f;
+		s.bleed = 5.f;
+		s.flapOrBind = 0.f;
+		const auto r = resolveCover(s);
+		if (!expectPanels(r, {"Front"}, {129.f}, 129.f, 198.f, fail, "PP-B")) {
+			return false;
+		}
+	}
+	{
+		CoverSpec s;
+		s.width = 153.f;
+		s.height = 234.f;
+		s.spine = 0.f;
+		s.bleed = 5.f;
+		const auto r = resolveCover(s);
+		if (!expectPanels(r, {"Front"}, {153.f}, 153.f, 234.f, fail, "PP-C")) {
+			return false;
+		}
+	}
+	{
+		CoverSpec s;
+		applyCoverPreset(s, 0);
+		const auto r = resolveCover(s);
+		if (!expectPanels(r, {"Back", "Spine", "Front"}, {129.f, 12.f, 129.f}, 270.f,
+						  198.f, fail, "B-format")) {
+			return false;
+		}
+	}
+	{
+		CoverSpec s;
+		applyCoverPreset(s, 1);
+		const auto r = resolveCover(s);
+		if (!expectPanels(r, {"Back", "Spine", "Front"}, {5.5f, 0.5f, 5.5f}, 11.5f, 8.5f,
+						  fail, "Trade")) {
+			return false;
+		}
+	}
+	{
+		CoverSpec s;
+		applyCoverPreset(s, 2);
+		const auto r = resolveCover(s);
+		if (!expectPanels(r, {"Flap", "Back", "Spine", "Front", "Flap"},
+						  {3.25f, 5.5f, 0.75f, 5.5f, 3.25f}, 18.25f, 8.5f, fail,
+						  "Jacket")) {
+			return false;
+		}
+	}
+	{
+		CoverSpec s;
+		applyCoverPreset(s, 3);
+		const auto r = resolveCover(s);
+		if (!r.ok || std::abs(r.bleed - 0.725f) > 0.02f) {
+			fail = "Hardcover: bleed should be 0.725";
+			return false;
+		}
+		if (!expectPanels(r, {"Back", "Spine", "Front"}, {5.5f, 0.75f, 5.5f}, 11.75f,
+						  8.5f, fail, "Hardcover")) {
+			return false;
+		}
+	}
+	{
+		CoverSpec s;
+		applyCoverPreset(s, 4);
+		const auto r = resolveCover(s);
+		if (!expectPanels(r, {"Front"}, {148.f}, 148.f, 210.f, fail, "Front-only")) {
+			return false;
+		}
+	}
+	{
+		CoverSpec s;
+		s.width = 120.f;
+		s.height = 200.f;
+		s.spine = 10.f;
+		s.flapOrBind = 8.f;
+		s.bindMode = BindMode::BindingExcl;
+		const auto r = resolveCover(s);
+		if (!expectPanels(r, {"Back", "Bind", "Spine", "Bind", "Front"},
+						  {112.f, 8.f, 10.f, 8.f, 112.f}, 250.f, 200.f, fail,
+						  "QB-excl")) {
+			return false;
+		}
+	}
+	{
+		CoverSpec s;
+		s.width = 120.f;
+		s.height = 200.f;
+		s.spine = 10.f;
+		s.flapOrBind = 30.f;
+		s.bindMode = BindMode::Flaps;
+		const auto r = resolveCover(s);
+		if (!expectPanels(r, {"Flap", "Back", "Spine", "Front", "Flap"},
+						  {30.f, 120.f, 10.f, 120.f, 30.f}, 310.f, 200.f, fail,
+						  "flaps+spine")) {
+			return false;
+		}
+	}
+	{
+		CoverSpec s;
+		s.width = 120.f;
+		s.height = 200.f;
+		s.spine = 10.f;
+		s.flapOrBind = 8.f;
+		s.bindMode = BindMode::BindingExcl;
+		s.flap = 30.f;
+		const auto r = resolveCover(s);
+		if (!expectPanels(r, {"Flap", "Back", "Bind", "Spine", "Bind", "Front", "Flap"},
+						  {30.f, 112.f, 8.f, 10.f, 8.f, 112.f, 30.f}, 310.f, 200.f,
+						  fail, "QB+flaps")) {
+			return false;
+		}
+	}
+	{
+		CoverSpec s;
+		s.bleed = 3.f;
+		s.wrap = 5.f;
+		s.wrapMode = WrapMode::FromBleed;
+		const auto r = resolveCover(s);
+		if (r.ok) {
+			fail = "FromBleed overflow should error";
+			return false;
+		}
+	}
+	{
+		CoverSpec s;
+		s.bleed = 5.f;
+		s.wrap = 2.f;
+		s.wrapMode = WrapMode::FromBleed;
+		s.spine = 0.f;
+		const auto r = resolveCover(s);
+		if (!r.ok || std::abs(r.bleed - 3.f) > 0.02f) {
+			fail = "FromBleed OK";
+			return false;
+		}
+	}
+	{
+		CoverSpec s;
+		s.width = 100.f;
+		s.fold = 15.f;
+		s.foldMode = FoldMode::FromWidth;
+		s.bindMode = BindMode::Flaps;
+		s.flapOrBind = 0.f;
+		s.spine = 0.f;
+		const auto r = resolveCover(s);
+		if (!r.ok || std::abs(r.pageWidth - 85.f) > 0.02f ||
+			std::abs(r.flap - 15.f) > 0.02f) {
+			fail = "FromWidth fold";
+			return false;
+		}
+	}
+	{
+		CoverSpec s;
+		s.width = 100.f;
+		s.fold = 150.f;
+		s.foldMode = FoldMode::FromWidth;
+		const auto r = resolveCover(s);
+		if (r.ok) {
+			fail = "FromWidth overflow should error";
+			return false;
+		}
+	}
+	{
+		// InclBleed wrap < bleed — intentional RigKit error vs soft JS.
+		CoverSpec s;
+		s.bleed = 5.f;
+		s.wrap = 3.f;
+		s.wrapMode = WrapMode::InclBleed;
+		const auto r = resolveCover(s);
+		if (r.ok) {
+			fail = "InclBleed wrap<bleed should error";
+			return false;
+		}
+	}
+	fail.clear();
+	return true;
 }
 
 } // namespace layout

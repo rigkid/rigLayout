@@ -696,6 +696,28 @@ entt::entity masterForPage(MEcs& ecs, entt::entity page) {
 			return m;
 		}
 	}
+	// Cover panel pages: match master side by panel label (Back/Spine/Front/…).
+	if (ecs.hasComponent<ecs::CPage>(page)) {
+		const auto& sheet = ecs.getComponent<ecs::CPage>(page);
+		int coverSide = -1;
+		if (sheet.name == "Back") {
+			coverSide = 3;
+		} else if (sheet.name == "Spine") {
+			coverSide = 4;
+		} else if (sheet.name == "Front") {
+			coverSide = 5;
+		} else if (sheet.name == "Flap") {
+			coverSide = 6;
+		} else if (sheet.name == "Bind") {
+			coverSide = 7;
+		}
+		if (coverSide >= 0) {
+			const auto coverMaster = findMasterSide(ecs, coverSide);
+			if (coverMaster != entt::null) {
+				return coverMaster;
+			}
+		}
+	}
 	const int printed = folioNumber(ecs.getComponent<ecs::CPage>(page));
 	const bool verso = (printed % 2) == 0;
 	const auto left = findMasterSide(ecs, 0);
