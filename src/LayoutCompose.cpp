@@ -287,8 +287,9 @@ std::string applyCase(std::string text, int caseOption) {
 	return text;
 }
 
-void dressText(MEcs& ecs, ComposeContext& cx, ecs::CText& t, const ecs::CLayoutParagraphStyle& style,
-			   float fontSizePage, entt::entity defaultFont, entt::entity charStyle) {
+void dressText(MEcs& ecs, ComposeContext& cx, ecs::CText& t,
+			   const ecs::CLayoutParagraphStyle& style, float fontSizePage,
+			   entt::entity defaultFont, entt::entity charStyle) {
 	t.fontSize = fontSizePage;
 	t.rgba = style.rgba;
 	t.font = (style.font != entt::null) ? style.font : defaultFont;
@@ -363,9 +364,9 @@ struct Pose2 {
 	}
 };
 
-entt::entity placeText(MEcs& ecs, ComposeContext& cx, entt::entity page, float x, float y, const std::string& text,
-					   const ecs::CLayoutParagraphStyle& style, float fontSizePage,
-					   entt::entity defaultFont, TextMeasure* measure,
+entt::entity placeText(MEcs& ecs, ComposeContext& cx, entt::entity page, float x, float y,
+					   const std::string& text, const ecs::CLayoutParagraphStyle& style,
+					   float fontSizePage, entt::entity defaultFont, TextMeasure* measure,
 					   entt::entity charStyle = entt::null, entt::entity storyBlock = entt::null,
 					   const Pose2& pose = Pose2{}) {
 	auto e = ecs.createEntity("bake-text");
@@ -415,9 +416,10 @@ entt::entity placeText(MEcs& ecs, ComposeContext& cx, entt::entity page, float x
 	return e;
 }
 
-entt::entity placeSwatch(MEcs& ecs, ComposeContext& cx, entt::entity page, float x, float y, float w, float h,
-						 const glm::vec4& rgba, entt::entity storyBlock = entt::null,
-						 entt::entity paint = entt::null, const Pose2& pose = Pose2{}) {
+entt::entity placeSwatch(MEcs& ecs, ComposeContext& cx, entt::entity page, float x, float y,
+						 float w, float h, const glm::vec4& rgba,
+						 entt::entity storyBlock = entt::null, entt::entity paint = entt::null,
+						 const Pose2& pose = Pose2{}) {
 	auto e = ecs.createEntity("bake-swatch");
 	ecs::CRectangle rect;
 	rect.x = 0.f;
@@ -452,8 +454,8 @@ entt::entity placeSwatch(MEcs& ecs, ComposeContext& cx, entt::entity page, float
 	return e;
 }
 
-entt::entity placeImage(MEcs& ecs, ComposeContext& cx, entt::entity page, float x, float y, float w, float h,
-						const std::string& path, entt::entity storyBlock = entt::null,
+entt::entity placeImage(MEcs& ecs, ComposeContext& cx, entt::entity page, float x, float y, float w,
+						float h, const std::string& path, entt::entity storyBlock = entt::null,
 						const Pose2& pose = Pose2{}) {
 	auto e = ecs.createEntity("bake-image");
 	ecs::CRectangle rect;
@@ -1038,9 +1040,9 @@ struct StyledWord {
 	bool newline = false;
 };
 
-float measurePiece(MEcs& ecs, ComposeContext& cx, TextMeasure* measure, const ecs::CLayoutParagraphStyle& vis,
-				   float sizeLocal, entt::entity defaultFont, entt::entity charStyle,
-				   const std::string& text) {
+float measurePiece(MEcs& ecs, ComposeContext& cx, TextMeasure* measure,
+				   const ecs::CLayoutParagraphStyle& vis, float sizeLocal, entt::entity defaultFont,
+				   entt::entity charStyle, const std::string& text) {
 	ecs::CText probe;
 	probe.text = text;
 	dressText(ecs, cx, probe, vis, sizeLocal, defaultFont, charStyle);
@@ -1051,15 +1053,18 @@ float measurePiece(MEcs& ecs, ComposeContext& cx, TextMeasure* measure, const ec
 }
 
 /// Number gutter: right-align "1." / "20." on the same edge, then hang the text.
-float listHang(MEcs& ecs, ComposeContext& cx, TextMeasure* measure, const ecs::CLayoutParagraphStyle& vis,
-			   float sizeLocal, entt::entity defaultFont, const std::string& prefix) {
+float listHang(MEcs& ecs, ComposeContext& cx, TextMeasure* measure,
+			   const ecs::CLayoutParagraphStyle& vis, float sizeLocal, entt::entity defaultFont,
+			   const std::string& prefix) {
 	if (prefix.empty()) {
 		return 0.f;
 	}
-	const float spaceW = measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont, entt::null, " ");
+	const float spaceW =
+		measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont, entt::null, " ");
 	const float twoDigit =
 		measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont, entt::null, "20.");
-	const float thisW = measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont, entt::null, prefix);
+	const float thisW =
+		measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont, entt::null, prefix);
 	return std::max(twoDigit, thisW) + spaceW;
 }
 
@@ -1211,8 +1216,8 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 	};
 	const float hang = listHang(ecs, cx, measure, vis, sizeLocal, defaultFont, prefix);
 	const float prefixW = prefix.empty() ? 0.f
-										 : measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont,
-														entt::null, prefix);
+										 : measurePiece(ecs, cx, measure, vis, sizeLocal,
+														defaultFont, entt::null, prefix);
 	const float spaceForGutter =
 		measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont, entt::null, " ");
 	const float gutter = hang > 0.f ? hang - spaceForGutter : 0.f;
@@ -1352,7 +1357,8 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 	};
 	std::vector<LineItem> line;
 	bool firstLine = true;
-	const float spaceW = measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont, entt::null, " ");
+	const float spaceW =
+		measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont, entt::null, " ");
 
 	auto lineWidth = [&]() {
 		float w = 0.f;
@@ -1376,13 +1382,19 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 		}
 		// A fixed layout's first line sits by its ascent, not its leading: a short
 		// frame still shows a line whose leading is taller than the frame.
+		// Ink still has to stay inside: descenders (~0.28em) hang below the baseline.
 		auto roomForLine = [&]() {
+			const float inkBottom = ctx.cursorY + sizeLocal * 0.28f;
+			const bool firstAscentSeat = ctx.usingFrames && ctx.fixedChain &&
+										 ctx.cursorY <= ctx.frameY + ctx.insetT + 1e-4f &&
+										 ctx.contentBottom - ctx.cursorY >= sizeLocal * 0.7f;
+			if (ctx.usingFrames && inkBottom > ctx.contentBottom + 1e-4f && !firstAscentSeat) {
+				return false;
+			}
 			if (!ctx.full(leadLocal)) {
 				return true;
 			}
-			return ctx.usingFrames && ctx.fixedChain &&
-				   ctx.cursorY <= ctx.frameY + ctx.insetT + 1e-4f &&
-				   ctx.contentBottom - ctx.cursorY >= sizeLocal * 0.7f;
+			return firstAscentSeat;
 		};
 		if (!roomForLine()) {
 			ctx.overflow();
@@ -1480,9 +1492,9 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 								fill += stop->leader;
 							}
 							if (!fill.empty()) {
-								placeText(ecs, cx, ctx.page, ctx.cursorX + from, ctx.cursorY, fill, vis,
-										  sizeLocal, defaultFont, measure, entt::null, storyBlock,
-										  ctx.pose);
+								placeText(ecs, cx, ctx.page, ctx.cursorX + from, ctx.cursorY, fill,
+										  vis, sizeLocal, defaultFont, measure, entt::null,
+										  storyBlock, ctx.pose);
 								++placed;
 							}
 						}
@@ -1499,8 +1511,8 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 						const auto dot = chunk.find(on);
 						const std::string pre =
 							dot == std::string::npos ? chunk : chunk.substr(0, dot);
-						tx -= measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont, chunkStyle,
-										   pre);
+						tx -= measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont,
+										   chunkStyle, pre);
 					}
 					if (!chunk.empty()) {
 						placeText(ecs, cx, ctx.page, tx, ctx.cursorY, chunk, vis, sizeLocal,
@@ -1510,8 +1522,8 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 					x = tx + chunkW;
 					continue;
 				}
-				placeText(ecs, cx, ctx.page, x, ctx.cursorY, line[i].text, vis, sizeLocal, defaultFont,
-						  measure, line[i].style, storyBlock, ctx.pose);
+				placeText(ecs, cx, ctx.page, x, ctx.cursorY, line[i].text, vis, sizeLocal,
+						  defaultFont, measure, line[i].style, storyBlock, ctx.pose);
 				x += line[i].width + spaceW;
 				++placed;
 				++i;
@@ -1531,8 +1543,8 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 		};
 		if (extraGap > 0.f) {
 			for (size_t i = 0; i < line.size(); ++i) {
-				placeText(ecs, cx, ctx.page, x, ctx.cursorY, line[i].text, vis, sizeLocal, defaultFont,
-						  measure, line[i].style, storyBlock, ctx.pose);
+				placeText(ecs, cx, ctx.page, x, ctx.cursorY, line[i].text, vis, sizeLocal,
+						  defaultFont, measure, line[i].style, storyBlock, ctx.pose);
 				x += line[i].width + spaceW + extraGap;
 				++placed;
 			}
@@ -1545,8 +1557,8 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 				}
 				const float w =
 					measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont, accStyle, acc);
-				placeText(ecs, cx, ctx.page, x, ctx.cursorY, acc, vis, sizeLocal, defaultFont, measure,
-						  accStyle, storyBlock, ctx.pose);
+				placeText(ecs, cx, ctx.page, x, ctx.cursorY, acc, vis, sizeLocal, defaultFont,
+						  measure, accStyle, storyBlock, ctx.pose);
 				x += w;
 				++placed;
 				acc.clear();
@@ -1863,7 +1875,8 @@ int countWrappedLines(MEcs& ecs, ComposeContext& cx, TextMeasure* measure, float
 	float used = 0.f;
 	bool firstLine = true;
 	bool lineHas = false;
-	const float spaceW = measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont, entt::null, " ");
+	const float spaceW =
+		measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont, entt::null, " ");
 
 	auto flush = [&]() {
 		if (!lineHas) {
@@ -1932,17 +1945,18 @@ float estimateParagraphHeight(MEcs& ecs, ComposeContext& cx, TextMeasure* measur
 			prefix = "-";
 		}
 	}
-	const int lines = countWrappedLines(ecs, cx, measure, contentW, para.runs, prefix, vis, sizeLocal,
-										indentLocal, defaultFont);
+	const int lines = countWrappedLines(ecs, cx, measure, contentW, para.runs, prefix, vis,
+										sizeLocal, indentLocal, defaultFont);
 	return spaceBefore + static_cast<float>(lines) * leadLocal + spaceAfter;
 }
 
 /**
  * @brief Height of this block plus following blocks until the next section/page break.
  */
-float estimateSectionHeight(MEcs& ecs, ComposeContext& cx, TextMeasure* measure, const PlaceCtx& ctx,
-							const std::string& unit, const std::vector<entt::entity>& blocks,
-							size_t start, entt::entity defaultFont) {
+float estimateSectionHeight(MEcs& ecs, ComposeContext& cx, TextMeasure* measure,
+							const PlaceCtx& ctx, const std::string& unit,
+							const std::vector<entt::entity>& blocks, size_t start,
+							entt::entity defaultFont) {
 	float total = 0.f;
 	for (size_t i = start; i < blocks.size(); ++i) {
 		if (i > start && ecs.hasComponent<ecs::CStoryParagraph>(blocks[i])) {
@@ -1959,8 +1973,8 @@ float estimateSectionHeight(MEcs& ecs, ComposeContext& cx, TextMeasure* measure,
 			if (emptyRuns) {
 				continue;
 			}
-			total += estimateParagraphHeight(ecs, cx, measure, ctx.contentW, unit, para, defaultFont,
-											 static_cast<int>(i) + 1);
+			total += estimateParagraphHeight(ecs, cx, measure, ctx.contentW, unit, para,
+											 defaultFont, static_cast<int>(i) + 1);
 		} else if (ecs.hasComponent<ecs::CStoryImage>(block)) {
 			const auto& img = ecs.getComponent<ecs::CStoryImage>(block);
 			if (img.path.empty()) {
@@ -2278,9 +2292,9 @@ entt::entity chromeFallbackFont(MEcs& ecs) {
 /// alignment, size, leading, paint, and baseline-grid snap taken from the
 /// paragraph style. Tokens resolve per page; the stamps are ordinary master
 /// items, so eviction keeps them and every re-instantiation refreshes them.
-int stampChromeFlow(MEcs& ecs, ComposeContext& cx, TextMeasure* measure, entt::entity child, entt::entity page,
-					const ecs::CPage& sheet, const std::string& folio, int printed, int pages,
-					const std::string& title, const std::string& section,
+int stampChromeFlow(MEcs& ecs, ComposeContext& cx, TextMeasure* measure, entt::entity child,
+					entt::entity page, const ecs::CPage& sheet, const std::string& folio,
+					int printed, int pages, const std::string& title, const std::string& section,
 					entt::entity fallbackFont) {
 	const auto& rect = ecs.getComponent<ecs::CRectangle>(child);
 	Pose2 pose;
@@ -2660,8 +2674,8 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 			const std::string pageName = lower(ctx.spec.name);
 			if (ctx.spec.index == 0 || pageName.find("cover") != std::string::npos) {
 				const float need = estimateSectionHeight(
-					ecs, cx, &measure, ctx, unit, ecs.getComponent<ecs::CStoryFlow>(job.flow).blocks, 0,
-					defaultFont);
+					ecs, cx, &measure, ctx, unit,
+					ecs.getComponent<ecs::CStoryFlow>(job.flow).blocks, 0, defaultFont);
 				const float room = ctx.contentBottom - ctx.spec.marginTop;
 				if (need > 0.f && need < room) {
 					ctx.cursorY += (room - need) * 0.5f;
@@ -2717,8 +2731,8 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 					// Section: new page only if the whole section won't fit below.
 					const float remaining = ctx.contentBottom - ctx.cursorY;
 					const float pageBody = std::max(0.f, ctx.contentBottom - ctx.spec.marginTop);
-					const float need =
-						estimateSectionHeight(ecs, cx, &measure, ctx, unit, blocks, bi, defaultFont);
+					const float need = estimateSectionHeight(ecs, cx, &measure, ctx, unit, blocks,
+															 bi, defaultFont);
 					if (need > remaining + topEps && need <= pageBody + topEps) {
 						ctx.overflow();
 					}
@@ -2738,8 +2752,8 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 				if (!ctx.fixedChain) {
 					const float remaining = ctx.contentBottom - ctx.cursorY;
 					const float pageBody = std::max(0.f, ctx.contentBottom - ctx.spec.marginTop);
-					float need = estimateParagraphHeight(ecs, cx, &measure, ctx.contentW, unit, para,
-														 defaultFont, listIndex + 1);
+					float need = estimateParagraphHeight(ecs, cx, &measure, ctx.contentW, unit,
+														 para, defaultFont, listIndex + 1);
 					const bool keepPair =
 						bi + 1 < blocks.size() &&
 						(styleKeepWithNext(block) || styleKeepWithPrevious(blocks[bi + 1]));
@@ -2982,7 +2996,8 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 					}
 					const auto& style = header ? headStyle : cellStyle;
 					const float wrapSize = header ? headSizeLocal : sizeLocal;
-					const auto face = header && cx.boldFont != entt::null ? cx.boldFont : defaultFont;
+					const auto face =
+						header && cx.boldFont != entt::null ? cx.boldFont : defaultFont;
 					float avail = colSpanW(cell.column, std::max(1, cell.columnSpan)) - inset * 2.f;
 					avail -= static_cast<float>(cellChipCount(cell)) * (chip + chipGap);
 					avail = std::max(avail, 0.001f);
@@ -3168,8 +3183,8 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 									rgba = {0.5f, 0.5f, 0.5f, 1.f};
 								}
 								const float cy = y0 + std::max(0.f, (h - chip) * 0.5f);
-								placeSwatch(ecs, cx, ctx.page, x, cy, chip, chip, rgba, block, ch.paint,
-											ctx.pose);
+								placeSwatch(ecs, cx, ctx.page, x, cy, chip, chip, rgba, block,
+											ch.paint, ctx.pose);
 								x += chip + chipGap;
 								++placed;
 								chips = true;
