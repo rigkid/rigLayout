@@ -219,6 +219,34 @@ entt::entity createPageFillFrame(MEcs& ecs, const PageFillSlot& slot, entt::enti
 std::vector<PageFillSlot> planPageFillSlots(MEcs& ecs, std::vector<std::string> paths,
 											int firstPageIndex, int* leftOver);
 
+/**
+ * @brief Pair name-sorted @p paths with consecutive page pairs from @p firstPageIndex.
+ * @details Each slot's `page` is the left leaf; `createSpreadFillFrame` spans the next
+ * document page. @p leftOver receives paths with no pair left.
+ */
+std::vector<PageFillSlot> planSpreadFillSlots(MEcs& ecs, std::vector<std::string> paths,
+											  int firstPageIndex, int* leftOver);
+
+/**
+ * @brief Full-bleed image across @p slot.page and the next document page (one spanning frame).
+ * @details Parented to the left leaf; covers both trims plus outer bleeds; fit cover.
+ */
+entt::entity createSpreadFillFrame(MEcs& ecs, const PageFillSlot& slot, entt::entity documentLayer);
+
+/**
+ * @brief Vertical gutter keep-out guides on each leaf of every facing pair.
+ * @details Default keep-out is 0.375 in (converted to the page unit). Guides live on a
+ * document layer tagged `guide`. Idempotent when guides already sit at those positions.
+ */
+void ensureGutterKeepOutGuides(MEcs& ecs, float keepOutInches = 0.375f);
+
+/**
+ * @brief True when a text frame's footprint enters the gutter keep-out on a facing spread.
+ * @details Uses the same default keep-out as `ensureGutterKeepOutGuides` when @p keepOutInches
+ * is negative.
+ */
+bool textFrameInGutterKeepOut(MEcs& ecs, entt::entity frame, float keepOutInches = -1.f);
+
 /** @brief Layout pixels per page-local unit for the page that owns @p e. */
 float imagePxPerLocal(MEcs& ecs, entt::entity e);
 
