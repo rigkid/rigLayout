@@ -359,6 +359,84 @@ entt::entity createSpreadFillFrame(MEcs& ecs, const PageFillSlot& slot,
 	return e;
 }
 
+bool isCoverSpreadDocument(MEcs& ecs) {
+	bool facingOn = false;
+	bool allPages = false;
+	for (auto e : ecs.view<ecs::CLayoutFacing>()) {
+		const auto& f = ecs.getComponent<ecs::CLayoutFacing>(e);
+		facingOn = f.enabled;
+		allPages = f.allPagesSpread;
+		break;
+	}
+	if (!facingOn || !allPages) {
+		return false;
+	}
+	return documentPagesSorted(ecs).size() >= 3;
+}
+
+std::vector<PageFillSlot> planCoverFillSlots(MEcs& ecs, std::vector<std::string> paths,
+											 int* leftOver) {
+	sortImagePathsByName(paths);
+	std::vector<PageFillSlot> slots;
+	auto pages = documentPagesSorted(ecs);
+	if (pages.empty() || paths.empty()) {
+		if (leftOver) {
+			*leftOver = static_cast<int>(paths.size());
+		}
+		return slots;
+	}
+	slots.push_back({pages.front(), paths.front()});
+	if (leftOver) {
+		*leftOver = static_cast<int>(paths.size() - 1);
+	}
+	return slots;
+}
+
+entt::entity createCoverFillFrame(MEcs& ecs, const PageFillSlot& slot,
+								  entt::entity documentLayer) {
+	if (slot.page == entt::null || !ecs.hasComponent<ecs::CPage>(slot.page)) {
+		return entt::null;
+	}
+	auto leaves = spreadPages(ecs, slot.page);
+	if (leaves.size() < 2) {
+		leaves = documentPagesSorted(ecs);
+	}
+	if (leaves.empty()) {
+		return entt::null;
+	}
+	const auto left = leaves.front();
+	const auto right = leaves.back();
+	if (!ecs.hasComponent<ecs::CPage>(left) || !ecs.hasComponent<ecs::CPage>(right)) {
+		return entt::null;
+	}
+	const auto& L = ecs.getComponent<ecs::CPage>(left);
+	const auto& R = ecs.getComponent<ecs::CPage>(right);
+	float trimW = 0.f;
+	float maxH = 0.f;
+	float bleedT = 0.f;
+	float bleedB = 0.f;
+	for (auto leaf : leaves) {
+		if (!ecs.hasComponent<ecs::CPage>(leaf)) {
+			continue;
+		}
+		const auto& p = ecs.getComponent<ecs::CPage>(leaf);
+		trimW += p.width;
+		maxH = std::max(maxH, p.height);
+		bleedT = std::max(bleedT, p.bleedTop);
+		bleedB = std::max(bleedB, p.bleedBottom);
+	}
+	const float x = -L.bleedLeft;
+	const float y = -bleedT;
+	const float w = trimW + L.bleedLeft + R.bleedRight;
+	const float h = maxH + bleedT + bleedB;
+	const auto e = createImageFrame(ecs, left, x, y, w, h, slot.path, documentLayer);
+	if (e == entt::null) {
+		return e;
+	}
+	setImageFit(ecs, e, ecs::CImageFit::Fit::Cover);
+	return e;
+}
+
 namespace {
 
 float inchesToPageUnit(const ecs::CPage& page, float inches) {

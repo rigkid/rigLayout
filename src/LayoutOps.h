@@ -246,6 +246,22 @@ std::vector<PageFillSlot> planSpreadFillSlots(MEcs& ecs, std::vector<std::string
 entt::entity createSpreadFillFrame(MEcs& ecs, const PageFillSlot& slot, entt::entity documentLayer);
 
 /**
+ * @brief Full-bleed image across every leaf of the spread that contains @p slot.page.
+ * @details Cover wrap (Back|Spine|Front) and longer allPagesSpread runs. Parented to the
+ * left-most leaf; width sums trims plus outer bleeds.
+ */
+entt::entity createCoverFillFrame(MEcs& ecs, const PageFillSlot& slot, entt::entity documentLayer);
+
+/** @brief True when the document is a cover wrap (allPagesSpread with 3+ leaves). */
+bool isCoverSpreadDocument(MEcs& ecs);
+
+/**
+ * @brief One slot for the first path on the cover's left-most page; extras in @p leftOver.
+ */
+std::vector<PageFillSlot> planCoverFillSlots(MEcs& ecs, std::vector<std::string> paths,
+											 int* leftOver);
+
+/**
  * @brief Vertical gutter keep-out guides on each leaf of every facing pair.
  * @details Default keep-out is 0.375 in (converted to the page unit). Guides live on a
  * document layer tagged `guide`. Idempotent when guides already sit at those positions.

@@ -12,6 +12,7 @@
 #include "ecs/MEcs.h"
 #include "CAssetRef.h"
 #include "CDrawStyle.h"
+#include "CGuide.h"
 #include "CLayout.h"
 #include "CLine.h"
 #include "CBookBinding.h"
@@ -177,6 +178,41 @@ void placeLine(MEcs &ecs, entt::entity page, entt::entity layer, float x1, float
 	assignDocumentLayer(ecs, e, layer);
 }
 
+/// Snap target companion for a cover mark (CLine is ink; CGuide is what snap reads).
+void placeSnapGuide(MEcs &ecs, entt::entity page, entt::entity layer, float position,
+					bool vertical, const glm::vec4 &color) {
+	auto e = ecs.createEntity("cover-snap-guide");
+	ecs::CGuide g;
+	g.position = position;
+	g.vertical = vertical;
+	g.color = color;
+	ecs.addComponent(e, g);
+	ecs.addComponent(e, ecs::CRelationship{page});
+	assignDocumentLayer(ecs, e, layer);
+}
+
+/// Conventional barcode keep-out on the Back panel (POD paperback).
+/// Size is a host convention (2×1.2 in), not a printer template claim — 7.3 presets
+/// will replace these with verified numbers when those land.
+void barcodeKeepOutInPageUnit(CoverUnit unit, float &w, float &h) {
+	const float wIn = 2.f;
+	const float hIn = 1.2f;
+	switch (unit) {
+	case CoverUnit::Mm:
+		w = wIn * 25.4f;
+		h = hIn * 25.4f;
+		break;
+	case CoverUnit::Pt:
+		w = wIn * 72.f;
+		h = hIn * 72.f;
+		break;
+	default:
+		w = wIn;
+		h = hIn;
+		break;
+	}
+}
+
 void seedPageInsets(ecs::CPage &sheet, const CoverResolved &resolved, size_t index,
 					size_t count, const std::string &label) {
 	const float safety = resolved.safety;
@@ -252,11 +288,15 @@ void decorateFlatGuides(MEcs &ecs, entt::entity page, entt::entity guides,
 	const float stroke = std::max(0.25f * pt, resolved.sheetWidth * 0.0008f);
 	const glm::vec4 ink{0.10f, 0.10f, 0.12f, 1.f};
 	const glm::vec4 mute{0.32f, 0.32f, 0.36f, 1.f};
+	const glm::vec4 panelSnap{0.35f, 0.55f, 0.95f, 1.f};
+	const glm::vec4 safeSnap{0.20f, 0.70f, 0.45f, 1.f};
+	const glm::vec4 barcodeSnap{0.85f, 0.45f, 0.20f, 1.f};
 
 	for (const auto &panel : resolved.panels) {
 		if (panel.x > kEps) {
 			placeLine(ecs, page, guides, panel.x, 0.f, panel.x, resolved.sheetHeight,
 					  stroke);
+			placeSnapGuide(ecs, page, guides, panel.x, true, panelSnap);
 		}
 		const float labelW =
 			static_cast<float>(panel.label.size()) * labelSize * 0.52f;
@@ -281,6 +321,7 @@ void decorateFlatGuides(MEcs &ecs, entt::entity page, entt::entity guides,
 	auto guideX = [&](float x, float y0, float y1) {
 		if (x > kEps && x < resolved.sheetWidth - kEps) {
 			placeLine(ecs, page, guides, x, y0, x, y1, stroke);
+			placeSnapGuide(ecs, page, guides, x, true, panelSnap);
 		}
 	};
 
@@ -314,6 +355,96 @@ void decorateFlatGuides(MEcs &ecs, entt::entity page, entt::entity guides,
 				guideX(panel.x + resolved.fold, 0.f, resolved.sheetHeight);
 			}
 		}
+	}
+
+	// Safe area: inset by safety from trim (margins already snap; these mark the box).
+	if (resolved.safety > kEps) {
+		const float s = resolved.safety;
+		placeSnapGuide(ecs, page, guides, s, true, safeSnap);
+		placeSnapGuide(ecs, page, guides, resolved.sheetWidth - s, true, safeSnap);
+		placeSnapGuide(ecs, page, guides, s, false, safeSnap);
+		placeSnapGuide(ecs, page, guides, resolved.sheetHeight - s, false, safeSnap);
+		placeLine(ecs, page, guides, s, s, resolved.sheetWidth - s, s, stroke * 0.75f);
+		placeLine(ecs, page, guides, s, resolved.sheetHeight - s, resolved.sheetWidth - s,
+				  resolved.sheetHeight - s, stroke * 0.75f);
+		placeLine(ecs, page, guides, s, s, s, resolved.sheetHeight - s, stroke * 0.75f);
+		placeLine(ecs, page, guides, resolved.sheetWidth - s, s, resolved.sheetWidth - s,
+				  resolved.sheetHeight - s, stroke * 0.75f);
+	}
+
+	// Barcode keep-out on Back (bottom, away from spine).
+	for (const auto &panel : resolved.panels) {
+		if (panel.label != "Back") {
+			continue;
+		}
+		float bw = 0.f;
+		float bh = 0.f;
+		barcodeKeepOutInPageUnit(resolved.unit, bw, bh);
+		bw = std::min(bw, std::max(0.f, panel.width - resolved.safety * 2.f));
+		bh = std::min(bh, std::max(0.f, resolved.sheetHeight - resolved.safety * 2.f));
+		const float x0 = panel.x + resolved.safety;
+		const float x1 = x0 + bw;
+		const float y1 = resolved.sheetHeight - resolved.safety;
+		const float y0 = y1 - bh;
+		placeLine(ecs, page, guides, x0, y0, x1, y0, stroke);
+		placeLine(ecs, page, guides, x0, y1, x1, y1, stroke);
+		placeLine(ecs, page, guides, x0, y0, x0, y1, stroke);
+		placeLine(ecs, page, guides, x1, y0, x1, y1, stroke);
+		placeSnapGuide(ecs, page, guides, x0, true, barcodeSnap);
+		placeSnapGuide(ecs, page, guides, x1, true, barcodeSnap);
+		placeSnapGuide(ecs, page, guides, y0, false, barcodeSnap);
+		placeSnapGuide(ecs, page, guides, y1, false, barcodeSnap);
+		placeText(ecs, page, guides, x0 + dimSize, y0 + dimSize, "Barcode", dimSize,
+				  mute, font);
+		break;
+	}
+}
+
+void decorateSpreadGuides(MEcs &ecs, const CoverResolved &resolved, entt::entity font) {
+	(void)font;
+	auto guides =
+		createDocumentLayer(ecs, "Cover Guides", 0, 0.55f, 0.45f, 0.70f);
+	tagEntity(ecs, guides, "guide");
+	const glm::vec4 safeSnap{0.20f, 0.70f, 0.45f, 1.f};
+	const glm::vec4 barcodeSnap{0.85f, 0.45f, 0.20f, 1.f};
+	const float pt = (resolved.unit == CoverUnit::Mm)	  ? (25.4f / 72.f)
+					 : (resolved.unit == CoverUnit::Pt) ? 1.f
+														: (1.f / 72.f);
+	const float stroke = std::max(0.25f * pt, resolved.pageWidth * 0.001f);
+
+	auto pages = documentPagesSorted(ecs);
+	for (auto page : pages) {
+		if (!ecs.hasComponent<ecs::CPage>(page)) {
+			continue;
+		}
+		const auto &sheet = ecs.getComponent<ecs::CPage>(page);
+		if (resolved.safety > kEps) {
+			const float s = resolved.safety;
+			placeSnapGuide(ecs, page, guides, s, true, safeSnap);
+			placeSnapGuide(ecs, page, guides, sheet.width - s, true, safeSnap);
+			placeSnapGuide(ecs, page, guides, s, false, safeSnap);
+			placeSnapGuide(ecs, page, guides, sheet.height - s, false, safeSnap);
+		}
+		if (sheet.name != "Back") {
+			continue;
+		}
+		float bw = 0.f;
+		float bh = 0.f;
+		barcodeKeepOutInPageUnit(resolved.unit, bw, bh);
+		bw = std::min(bw, std::max(0.f, sheet.width - resolved.safety * 2.f));
+		bh = std::min(bh, std::max(0.f, sheet.height - resolved.safety * 2.f));
+		const float x0 = resolved.safety;
+		const float x1 = x0 + bw;
+		const float y1 = sheet.height - resolved.safety;
+		const float y0 = y1 - bh;
+		placeLine(ecs, page, guides, x0, y0, x1, y0, stroke);
+		placeLine(ecs, page, guides, x0, y1, x1, y1, stroke);
+		placeLine(ecs, page, guides, x0, y0, x0, y1, stroke);
+		placeLine(ecs, page, guides, x1, y0, x1, y1, stroke);
+		placeSnapGuide(ecs, page, guides, x0, true, barcodeSnap);
+		placeSnapGuide(ecs, page, guides, x1, true, barcodeSnap);
+		placeSnapGuide(ecs, page, guides, y0, false, barcodeSnap);
+		placeSnapGuide(ecs, page, guides, y1, false, barcodeSnap);
 	}
 }
 
@@ -359,7 +490,6 @@ CoverBuildResult buildFlat(MEcs &ecs, const CoverSpec &spec, const CoverResolved
 CoverBuildResult buildSpread(MEcs &ecs, const CoverSpec &spec,
 							 const CoverResolved &resolved, const std::string &fontPath) {
 	CoverBuildResult result;
-	(void)fontPath;
 	auto project = ecs.createEntity("project");
 	ecs::CProject meta;
 	meta.title = spec.name.empty() ? "Cover" : spec.name;
@@ -396,6 +526,8 @@ CoverBuildResult buildSpread(MEcs &ecs, const CoverSpec &spec,
 			ecs.addComponent(page, ecs::CLayoutAppliedMaster{mastersBySide[side]});
 		}
 	}
+
+	decorateSpreadGuides(ecs, resolved, ensureFont(ecs, fontPath));
 
 	result.ok = true;
 	result.panels = static_cast<int>(resolved.panels.size());
