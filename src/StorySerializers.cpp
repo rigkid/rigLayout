@@ -120,7 +120,9 @@ bool serializeParagraph(entt::registry& reg, entt::entity e, ordered_json& j) {
 	} else if (p.breakType == 2) {
 		j["breakType"] = "page";
 	} else if (p.breakType == 3) {
-		j["breakType"] = "section";
+		j["breakType"] = "odd";
+	} else if (p.breakType == 4) {
+		j["breakType"] = "even";
 	}
 	auto runs = ordered_json::array();
 	for (const auto& r : p.runs) {
@@ -141,10 +143,13 @@ bool deserializeParagraph(entt::registry& reg, entt::entity e, const ordered_jso
 	const std::string br = j.value("breakType", std::string());
 	if (br == "column") {
 		p.breakType = 1;
-	} else if (br == "page") {
+	} else if (br == "page" || br == "section") {
+		// "section" was the pre-contract label for a hard page break.
 		p.breakType = 2;
-	} else if (br == "section") {
+	} else if (br == "odd") {
 		p.breakType = 3;
+	} else if (br == "even") {
+		p.breakType = 4;
 	}
 	if (j.contains("runs") && j["runs"].is_array()) {
 		size_t i = 0;

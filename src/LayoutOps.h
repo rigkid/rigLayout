@@ -12,6 +12,7 @@
 #include "CImageFit.h"
 #include "CLayout.h"
 #include "CPage.h"
+#include "LayoutCompose.h"
 
 namespace rigkit {
 
@@ -27,7 +28,31 @@ float snapScalar(float v, const std::vector<float>& targets, float radius);
 entt::entity createTextFrame(MEcs& ecs, entt::entity page, float x, float y, float w, float h,
 							 float fontSize, entt::entity documentLayer);
 void ensureFrameOnChain(MEcs& ecs, entt::entity frame);
+/**
+ * @brief Insert @p to immediately after @p from on @p from's story chain (creates the chain).
+ * @details Marks the chain fixed so compose will not invent pages for overflow.
+ */
 void linkFramesOnChain(MEcs& ecs, entt::entity from, entt::entity to);
+
+/**
+ * @brief Margin-box text frame on @p page, linked after @p from on its story chain.
+ * @return The new frame, or null on bad input.
+ */
+entt::entity placeThreadedFrameOnPage(MEcs& ecs, entt::entity from, entt::entity page,
+									  entt::entity documentLayer = entt::null);
+
+/**
+ * @brief InDesign place-gun fill: thread frames for overset text.
+ * @param addPages true = Shift (add pages until the story fits); false = Shift+Alt
+ *                 (existing document pages only).
+ * @return Last frame placed; null when nothing was added.
+ */
+entt::entity autoflowThreadedFrames(MEcs& ecs, entt::entity from, bool addPages,
+									const ComposeOptions& opts,
+									entt::entity documentLayer = entt::null);
+
+/** @brief True when @p frame is the last frame of an overset chain. */
+bool frameChainOverset(MEcs& ecs, entt::entity frame);
 
 void beginSectionOnPage(MEcs& ecs, entt::entity page, const std::string& name, int style,
 						int startAt, const std::string& prefix, int startSide = 0);
@@ -65,12 +90,36 @@ void readFacingMargins(const ecs::CPage& page, bool verso, float& top, float& ou
 void documentFacing(MEcs& ecs, bool& enabled, int& binding);
 
 /**
+ * @brief Document facing start side: 1 recto (default), 2 verso.
+ * @details Absent facing → 1 (recto).
+ */
+int documentFacingStartSide(MEcs& ecs);
+
+/**
+ * @brief Partition document pages into spread runs (same rules as `spreadPages`).
+ * @details Facing off → one page per run. `allPagesSpread` → one run of every page.
+ * Otherwise: honour `CPage::keepWithNext` chains, then pair by `startSide`.
+ */
+std::vector<std::vector<entt::entity>> documentSpreads(MEcs& ecs);
+
+/**
  * @brief Ordered pages of the spread that contains @p page (left→right under left binding).
- * @details Default when facing is on: recto-first (first page alone, then pairs). Length may
- * be one or more; hosts with longer spreads use their own page list with offset helpers.
- * Facing off → `{page}`. Unknown / non-page → empty.
+ * @details Default when facing is on: follows `startSide` and `keepWithNext`. Length may
+ * be one or more. Facing off → `{page}`. Unknown / non-page → empty.
  */
 std::vector<entt::entity> spreadPages(MEcs& ecs, entt::entity page);
+
+/**
+ * @brief True when @p page is a verso leaf under current facing (left binding: left leaf).
+ * @details Facing off → folio parity (even = verso). Singleton follows `startSide`.
+ */
+bool pageIsVersoLeaf(MEcs& ecs, entt::entity page);
+
+/**
+ * @brief Place board page transforms for Spread layout: 0 X-gap within a run.
+ * @details Registered as the `rig::` spread board layout hook from pack setup.
+ */
+void applySpreadBoardLayout(MEcs& ecs);
 
 /**
  * @brief Page @p delta steps along the default spread from @p page (−1 previous, +1 next).

@@ -20,6 +20,7 @@
 #include "LayoutCompose.h"
 #include "LayoutLayers.h"
 #include "LayoutMeasure.h"
+#include "rig/pages.h"
 
 #include <string>
 
@@ -160,23 +161,53 @@ entt::entity firstStoryFlow(MEcs& ecs) {
 	return entt::null;
 }
 
+namespace {
+
+entt::entity chainForFrame(MEcs& ecs, entt::entity frame) {
+	if (frame == entt::null) {
+		return entt::null;
+	}
+	for (auto e : ecs.view<ecs::CLayoutFrameChain>()) {
+		const auto& frames = ecs.getComponent<ecs::CLayoutFrameChain>(e).frames;
+		if (std::find(frames.begin(), frames.end(), frame) != frames.end()) {
+			return e;
+		}
+	}
+	return entt::null;
+}
+
+entt::entity storyForFrame(MEcs& ecs, entt::entity frame) {
+	const auto chain = chainForFrame(ecs, frame);
+	if (chain != entt::null) {
+		return ecs.getComponent<ecs::CLayoutFrameChain>(chain).story;
+	}
+	return firstStoryFlow(ecs);
+}
+
+} // namespace
+
 void ensureFrameOnChain(MEcs& ecs, entt::entity frame) {
-	auto flow = firstStoryFlow(ecs);
+	auto flow = storyForFrame(ecs, frame);
 	if (flow == entt::null || frame == entt::null) {
 		return;
 	}
-	entt::entity chain = entt::null;
-	for (auto e : ecs.view<ecs::CLayoutFrameChain>()) {
-		if (ecs.getComponent<ecs::CLayoutFrameChain>(e).story == flow) {
-			chain = e;
-			break;
+	entt::entity chain = chainForFrame(ecs, frame);
+	if (chain == entt::null) {
+		for (auto e : ecs.view<ecs::CLayoutFrameChain>()) {
+			if (ecs.getComponent<ecs::CLayoutFrameChain>(e).story == flow) {
+				chain = e;
+				break;
+			}
 		}
 	}
 	if (chain == entt::null) {
 		chain = ecs.createEntity("frame-chain");
 		ecs::CLayoutFrameChain c;
 		c.story = flow;
+		c.fixed = true;
 		ecs.addComponent(chain, c);
+	} else {
+		ecs.getComponent<ecs::CLayoutFrameChain>(chain).fixed = true;
 	}
 	auto& frames = ecs.getComponent<ecs::CLayoutFrameChain>(chain).frames;
 	if (std::find(frames.begin(), frames.end(), frame) == frames.end()) {
@@ -185,8 +216,121 @@ void ensureFrameOnChain(MEcs& ecs, entt::entity frame) {
 }
 
 void linkFramesOnChain(MEcs& ecs, entt::entity from, entt::entity to) {
-	ensureFrameOnChain(ecs, from);
-	ensureFrameOnChain(ecs, to);
+	if (from == entt::null || to == entt::null || from == to) {
+		return;
+	}
+	auto flow = storyForFrame(ecs, from);
+	if (flow == entt::null) {
+		flow = firstStoryFlow(ecs);
+	}
+	if (flow == entt::null) {
+		return;
+	}
+	entt::entity chain = chainForFrame(ecs, from);
+	if (chain == entt::null) {
+		for (auto e : ecs.view<ecs::CLayoutFrameChain>()) {
+			if (ecs.getComponent<ecs::CLayoutFrameChain>(e).story == flow) {
+				chain = e;
+				break;
+			}
+		}
+	}
+	if (chain == entt::null) {
+		chain = ecs.createEntity("frame-chain");
+		ecs::CLayoutFrameChain c;
+		c.story = flow;
+		c.fixed = true;
+		ecs.addComponent(chain, c);
+	}
+	auto& frames = ecs.getComponent<ecs::CLayoutFrameChain>(chain).frames;
+	ecs.getComponent<ecs::CLayoutFrameChain>(chain).story = flow;
+	ecs.getComponent<ecs::CLayoutFrameChain>(chain).fixed = true;
+	// Drop `to` from every chain so it cannot appear twice.
+	unlinkFrameFromChains(ecs, to);
+	auto it = std::find(frames.begin(), frames.end(), from);
+	if (it == frames.end()) {
+		frames.push_back(from);
+		frames.push_back(to);
+		return;
+	}
+	frames.insert(it + 1, to);
+}
+
+bool frameChainOverset(MEcs& ecs, entt::entity frame) {
+	if (frame == entt::null || !ecs.hasComponent<ecs::CTextFrame>(frame)) {
+		return false;
+	}
+	return ecs.getComponent<ecs::CTextFrame>(frame).overset;
+}
+
+entt::entity placeThreadedFrameOnPage(MEcs& ecs, entt::entity from, entt::entity page,
+									  entt::entity documentLayer) {
+	if (page == entt::null || !ecs.hasComponent<ecs::CPage>(page)) {
+		return entt::null;
+	}
+	const auto& sheet = ecs.getComponent<ecs::CPage>(page);
+	const float x = sheet.marginLeft;
+	const float y = sheet.marginTop;
+	const float w = std::max(0.001f, sheet.width - sheet.marginLeft - sheet.marginRight);
+	const float h = std::max(0.001f, sheet.height - sheet.marginTop - sheet.marginBottom);
+	float fontSize = 11.f;
+	if (from != entt::null && ecs.hasComponent<ecs::CText>(from)) {
+		fontSize = ecs.getComponent<ecs::CText>(from).fontSize;
+	}
+	const auto frame = createTextFrame(ecs, page, x, y, w, h, fontSize, documentLayer);
+	if (frame == entt::null) {
+		return entt::null;
+	}
+	if (from != entt::null) {
+		linkFramesOnChain(ecs, from, frame);
+	} else {
+		ensureFrameOnChain(ecs, frame);
+	}
+	return frame;
+}
+
+entt::entity autoflowThreadedFrames(MEcs& ecs, entt::entity from, bool addPages,
+									const ComposeOptions& opts, entt::entity documentLayer) {
+	if (from == entt::null) {
+		return entt::null;
+	}
+	entt::entity last = from;
+	for (int guard = 0; guard < 500; ++guard) {
+		composeDocument(ecs, opts);
+		if (!frameChainOverset(ecs, last)) {
+			return last;
+		}
+		auto pages = documentPagesSorted(ecs);
+		const auto lastPage = pageOf(ecs, last);
+		int lastIdx = -1;
+		for (int i = 0; i < static_cast<int>(pages.size()); ++i) {
+			if (pages[static_cast<size_t>(i)] == lastPage) {
+				lastIdx = i;
+				break;
+			}
+		}
+		entt::entity nextPage = entt::null;
+		if (lastIdx >= 0 && lastIdx + 1 < static_cast<int>(pages.size())) {
+			nextPage = pages[static_cast<size_t>(lastIdx + 1)];
+		} else if (addPages && lastPage != entt::null && ecs.hasComponent<ecs::CPage>(lastPage)) {
+			ecs::CPage shell = ecs.getComponent<ecs::CPage>(lastPage);
+			entt::entity master = entt::null;
+			if (ecs.hasComponent<ecs::CLayoutAppliedMaster>(lastPage)) {
+				master = ecs.getComponent<ecs::CLayoutAppliedMaster>(lastPage).master;
+			}
+			nextPage = insertBlankDocumentPage(ecs, lastIdx + 1, shell, master);
+		}
+		if (nextPage == entt::null) {
+			return last;
+		}
+		const auto frame = placeThreadedFrameOnPage(ecs, last, nextPage, documentLayer);
+		if (frame == entt::null) {
+			return last;
+		}
+		last = frame;
+	}
+	composeDocument(ecs, opts);
+	return last;
 }
 
 void beginSectionOnPage(MEcs& ecs, entt::entity page, const std::string& name, int style,
@@ -349,6 +493,83 @@ void documentFacing(MEcs& ecs, bool& enabled, int& binding) {
 	}
 }
 
+int documentFacingStartSide(MEcs& ecs) {
+	for (auto e : ecs.view<ecs::CLayoutFacing>()) {
+		const int side = ecs.getComponent<ecs::CLayoutFacing>(e).startSide;
+		return (side == 2) ? 2 : 1;
+	}
+	return 1;
+}
+
+namespace {
+
+bool pageKeepWithNext(MEcs& ecs, entt::entity e) {
+	return e != entt::null && ecs.registry().valid(e) && ecs.hasComponent<ecs::CPage>(e) &&
+		   ecs.getComponent<ecs::CPage>(e).keepWithNext;
+}
+
+} // namespace
+
+std::vector<std::vector<entt::entity>> documentSpreads(MEcs& ecs) {
+	std::vector<std::vector<entt::entity>> runs;
+	auto pages = documentPagesSorted(ecs);
+	const int n = static_cast<int>(pages.size());
+	if (n <= 0) {
+		return runs;
+	}
+
+	bool facingOn = false;
+	int binding = 0;
+	documentFacing(ecs, facingOn, binding);
+	(void)binding;
+	if (!facingOn) {
+		for (auto e : pages) {
+			runs.push_back({e});
+		}
+		return runs;
+	}
+
+	bool allPages = false;
+	for (auto e : ecs.view<ecs::CLayoutFacing>()) {
+		allPages = ecs.getComponent<ecs::CLayoutFacing>(e).allPagesSpread;
+		break;
+	}
+	if (allPages) {
+		runs.push_back(pages);
+		return runs;
+	}
+
+	const int startSide = documentFacingStartSide(ecs);
+	int i = 0;
+	while (i < n) {
+		int end = i;
+		while (end + 1 < n && pageKeepWithNext(ecs, pages[static_cast<size_t>(end)])) {
+			++end;
+		}
+		if (end > i) {
+			runs.emplace_back(pages.begin() + i, pages.begin() + end + 1);
+			i = end + 1;
+			continue;
+		}
+		if (startSide != 2 && i == 0) {
+			runs.push_back({pages[0]});
+			i = 1;
+			continue;
+		}
+		std::vector<entt::entity> run;
+		run.push_back(pages[static_cast<size_t>(i)]);
+		// Do not steal a page that starts a keepWithNext lock with the following leaf.
+		if (i + 1 < n && !pageKeepWithNext(ecs, pages[static_cast<size_t>(i + 1)])) {
+			run.push_back(pages[static_cast<size_t>(i + 1)]);
+			i += 2;
+		} else {
+			++i;
+		}
+		runs.push_back(std::move(run));
+	}
+	return runs;
+}
+
 std::vector<entt::entity> spreadPages(MEcs& ecs, entt::entity page) {
 	std::vector<entt::entity> out;
 	if (page == entt::null || !ecs.registry().valid(page) || !ecs.hasComponent<ecs::CPage>(page)) {
@@ -357,48 +578,105 @@ std::vector<entt::entity> spreadPages(MEcs& ecs, entt::entity page) {
 	bool facingOn = false;
 	int binding = 0;
 	documentFacing(ecs, facingOn, binding);
+	(void)binding;
 	if (!facingOn) {
 		out.push_back(page);
 		return out;
 	}
+	for (const auto& run : documentSpreads(ecs)) {
+		for (auto e : run) {
+			if (e == page) {
+				return run;
+			}
+		}
+	}
+	out.push_back(page);
+	return out;
+}
 
-	auto pages = documentPagesSorted(ecs);
-	int idx = -1;
-	for (int i = 0; i < static_cast<int>(pages.size()); ++i) {
-		if (pages[static_cast<size_t>(i)] == page) {
-			idx = i;
+bool pageIsVersoLeaf(MEcs& ecs, entt::entity page) {
+	if (page == entt::null || !ecs.registry().valid(page) || !ecs.hasComponent<ecs::CPage>(page)) {
+		return false;
+	}
+	bool facingOn = false;
+	int binding = 0;
+	documentFacing(ecs, facingOn, binding);
+	if (!facingOn) {
+		return (documentPageFolio(ecs.getComponent<ecs::CPage>(page)) % 2) == 0;
+	}
+	const auto spread = spreadPages(ecs, page);
+	if (spread.empty()) {
+		return (documentPageFolio(ecs.getComponent<ecs::CPage>(page)) % 2) == 0;
+	}
+	const int startSide = documentFacingStartSide(ecs);
+	if (spread.size() == 1) {
+		// Singleton: recto-start → right leaf (recto); verso-start → left (verso).
+		return startSide == 2;
+	}
+	int leaf = -1;
+	for (int i = 0; i < static_cast<int>(spread.size()); ++i) {
+		if (spread[static_cast<size_t>(i)] == page) {
+			leaf = i;
 			break;
 		}
 	}
-	if (idx < 0) {
-		out.push_back(page);
-		return out;
+	if (leaf < 0) {
+		return (documentPageFolio(ecs.getComponent<ecs::CPage>(page)) % 2) == 0;
 	}
-
-	bool allPages = false;
-	for (auto e : ecs.view<ecs::CLayoutFacing>()) {
-		allPages = ecs.getComponent<ecs::CLayoutFacing>(e).allPagesSpread;
-		break;
+	// Left binding: left leaf = verso. Right binding mirrors.
+	if (binding == 1) {
+		return leaf == static_cast<int>(spread.size()) - 1;
 	}
-	(void)binding;
-	if (allPages) {
-		// Cover wrap / gatefold: every document page is one N-leaf spread.
-		return pages;
-	}
-
-	// Default recto-first: index 0 alone; then pairs (1|2), (3|4), …
-	// Right binding keeps the same document pairing; hosts mirror placement on screen.
-	if (idx == 0) {
-		out.push_back(pages[0]);
-		return out;
-	}
-	const int left = idx - ((idx - 1) & 1);
-	out.push_back(pages[static_cast<size_t>(left)]);
-	if (left + 1 < static_cast<int>(pages.size())) {
-		out.push_back(pages[static_cast<size_t>(left + 1)]);
-	}
-	return out;
+	return leaf == 0;
 }
+
+void applySpreadBoardLayout(MEcs& ecs) {
+	auto& s = rig::pages_detail::board(ecs);
+	if (!s.ecs) {
+		s.ecs = &ecs;
+	}
+	float y = 0.f;
+	const auto runs = documentSpreads(ecs);
+	for (const auto& run : runs) {
+		float rowH = 0.f;
+		float x = 0.f;
+		for (auto e : run) {
+			if (!ecs.registry().valid(e) || !ecs.hasComponent<ecs::CPage>(e) ||
+				!ecs.hasComponent<ecs::CTransform>(e)) {
+				continue;
+			}
+			const auto& page = ecs.getComponent<ecs::CPage>(e);
+			auto& xf = ecs.getComponent<ecs::CTransform>(e);
+			if (!ecs.hasComponent<ecs::CLayer>(e)) {
+				ecs.addComponent<ecs::CLayer>(e, ecs::CLayer{});
+			}
+			ecs.getComponent<ecs::CLayer>(e).visible = true;
+			rowH = std::max(rowH, page.height);
+			xf.position.x = x;
+			xf.position.y = y;
+			x += page.width;
+		}
+		y += rowH + rig::pages_detail::kPageGap;
+	}
+	s.stackY = y;
+}
+
+namespace {
+
+void spreadBoardLayoutHook(rig::pages_detail::Runtime& s) {
+	if (s.ecs) {
+		applySpreadBoardLayout(*s.ecs);
+	}
+}
+
+} // namespace
+
+struct SpreadBoardLayoutRegistrar {
+	SpreadBoardLayoutRegistrar() {
+		rig::pages_detail::spreadBoardLayoutFn() = &spreadBoardLayoutHook;
+	}
+};
+static SpreadBoardLayoutRegistrar g_spreadBoardLayoutRegistrar;
 
 entt::entity spreadNeighbour(MEcs& ecs, entt::entity page, int delta) {
 	if (delta == 0) {
@@ -798,6 +1076,11 @@ void bumpIndicesFrom(MEcs& ecs, int fromIndex, int delta) {
 		return;
 	}
 	auto pages = documentPagesSorted(ecs);
+	std::vector<std::pair<entt::entity, bool>> prior;
+	prior.reserve(pages.size());
+	for (auto e : pages) {
+		prior.emplace_back(e, pageIsVersoLeaf(ecs, e));
+	}
 	if (delta > 0) {
 		for (int i = static_cast<int>(pages.size()) - 1; i >= fromIndex; --i) {
 			if (i < 0) {
@@ -805,29 +1088,28 @@ void bumpIndicesFrom(MEcs& ecs, int fromIndex, int delta) {
 			}
 			auto& page = ecs.getComponent<ecs::CPage>(pages[static_cast<size_t>(i)]);
 			const int oldFolio = documentPageFolio(page);
-			const bool oldVerso = (oldFolio % 2) == 0;
 			page.index += delta;
 			if (page.name == std::to_string(oldFolio)) {
 				page.name = std::to_string(oldFolio + delta);
-			}
-			const bool verso = (documentPageFolio(page) % 2) == 0;
-			if (verso != oldVerso) {
-				std::swap(page.marginLeft, page.marginRight);
 			}
 		}
 	} else {
 		for (int i = fromIndex; i < static_cast<int>(pages.size()); ++i) {
 			auto& page = ecs.getComponent<ecs::CPage>(pages[static_cast<size_t>(i)]);
 			const int oldFolio = documentPageFolio(page);
-			const bool oldVerso = (oldFolio % 2) == 0;
 			page.index += delta;
 			if (page.name == std::to_string(oldFolio)) {
 				page.name = std::to_string(oldFolio + delta);
 			}
-			const bool verso = (documentPageFolio(page) % 2) == 0;
-			if (verso != oldVerso) {
-				std::swap(page.marginLeft, page.marginRight);
-			}
+		}
+	}
+	for (const auto& [e, oldVerso] : prior) {
+		if (!ecs.registry().valid(e) || !ecs.hasComponent<ecs::CPage>(e)) {
+			continue;
+		}
+		if (pageIsVersoLeaf(ecs, e) != oldVerso) {
+			auto& page = ecs.getComponent<ecs::CPage>(e);
+			std::swap(page.marginLeft, page.marginRight);
 		}
 	}
 }
@@ -966,16 +1248,22 @@ int deleteDocumentPages(MEcs& ecs, const std::vector<int>& indices) {
 		++removed;
 	}
 	pages = documentPagesSorted(ecs);
+	std::vector<std::pair<entt::entity, bool>> prior;
+	prior.reserve(pages.size());
+	for (auto e : pages) {
+		prior.emplace_back(e, pageIsVersoLeaf(ecs, e));
+	}
 	for (int i = 0; i < static_cast<int>(pages.size()); ++i) {
 		auto& page = ecs.getComponent<ecs::CPage>(pages[static_cast<size_t>(i)]);
 		const int oldFolio = documentPageFolio(page);
-		const bool oldVerso = (oldFolio % 2) == 0;
 		page.index = i;
 		if (page.name == std::to_string(oldFolio)) {
 			page.name = std::to_string(i + 1);
 		}
-		const bool verso = (documentPageFolio(page) % 2) == 0;
-		if (verso != oldVerso) {
+	}
+	for (const auto& [e, oldVerso] : prior) {
+		if (pageIsVersoLeaf(ecs, e) != oldVerso) {
+			auto& page = ecs.getComponent<ecs::CPage>(e);
 			std::swap(page.marginLeft, page.marginRight);
 		}
 	}
@@ -1015,18 +1303,24 @@ void moveDocumentPage(MEcs& ecs, int fromIndex, int toIndex) {
 		return;
 	}
 	auto moving = pages[static_cast<size_t>(fromIndex)];
+	std::vector<std::pair<entt::entity, bool>> prior;
+	prior.reserve(pages.size());
+	for (auto e : pages) {
+		prior.emplace_back(e, pageIsVersoLeaf(ecs, e));
+	}
 	pages.erase(pages.begin() + fromIndex);
 	pages.insert(pages.begin() + toIndex, moving);
 	for (int i = 0; i < static_cast<int>(pages.size()); ++i) {
 		auto& page = ecs.getComponent<ecs::CPage>(pages[static_cast<size_t>(i)]);
 		const int oldFolio = documentPageFolio(page);
-		const bool oldVerso = (oldFolio % 2) == 0;
 		page.index = i;
 		if (page.name == std::to_string(oldFolio)) {
 			page.name = std::to_string(i + 1);
 		}
-		const bool verso = (documentPageFolio(page) % 2) == 0;
-		if (verso != oldVerso) {
+	}
+	for (const auto& [e, oldVerso] : prior) {
+		if (pageIsVersoLeaf(ecs, e) != oldVerso) {
+			auto& page = ecs.getComponent<ecs::CPage>(e);
 			std::swap(page.marginLeft, page.marginRight);
 		}
 	}

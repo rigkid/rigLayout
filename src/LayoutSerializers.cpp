@@ -115,6 +115,13 @@ bool serializeFacing(entt::registry& reg, entt::entity e, ordered_json& j) {
 	if (f.allPagesSpread) {
 		j["spread"] = "all";
 	}
+	if (f.startSide == 2) {
+		j["startSide"] = "verso";
+	} else if (f.startSide == 1) {
+		// Absent = recto; omit the default.
+	} else if (f.startSide != 0) {
+		j["startSide"] = "recto";
+	}
 	return true;
 }
 
@@ -125,6 +132,8 @@ bool deserializeFacing(entt::registry& reg, entt::entity e, const ordered_json& 
 	f.binding = (b == "right") ? 1 : 0;
 	const std::string spread = j.value("spread", std::string("pairs"));
 	f.allPagesSpread = (spread == "all");
+	const std::string side = j.value("startSide", std::string("recto"));
+	f.startSide = (side == "verso") ? 2 : 1;
 	reg.emplace_or_replace<ecs::CLayoutFacing>(e, f);
 	return true;
 }

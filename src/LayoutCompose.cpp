@@ -956,6 +956,11 @@ struct PlaceCtx {
 		return first;
 	}
 
+	void markOverset() {
+		overflows = 500;
+		overset = true;
+	}
+
 	void overflow() {
 		if (usingFrames) {
 			if (columnIndex + 1 < columnCount) {
@@ -971,8 +976,7 @@ struct PlaceCtx {
 			}
 			if (fixedChain) {
 				// Same exit as the page cap: callers already stop on it. No page is added.
-				overflows = 500;
-				overset = true;
+				markOverset();
 				return;
 			}
 		}
@@ -1007,6 +1011,50 @@ struct PlaceCtx {
 			usingFrames = false;
 		}
 		bindPageBox();
+	}
+
+	/// Skip remaining columns/frames on this page and move to the next page's first frame.
+	void advancePage() {
+		if (usingFrames) {
+			const entt::entity leavePage = page;
+			while (frameIndex + 1 < static_cast<int>(chainFrames.size())) {
+				++frameIndex;
+				rebindPageFrom(chainFrames[static_cast<size_t>(frameIndex)]);
+				if (page != leavePage) {
+					applyFrame(chainFrames[static_cast<size_t>(frameIndex)]);
+					return;
+				}
+			}
+			if (fixedChain) {
+				markOverset();
+				return;
+			}
+		}
+		// Unchained (or chain without a later-page frame): invent a page.
+		columnIndex = columnCount;
+		if (usingFrames && frameIndex + 1 < static_cast<int>(chainFrames.size())) {
+			// Same-page leftover frames: fall through to invent a page via overflow.
+			frameIndex = static_cast<int>(chainFrames.size()) - 1;
+		}
+		overflow();
+	}
+
+	/// After this paragraph, following content starts on an odd (recto) or even (verso) page.
+	void advanceToSide(bool wantOdd) {
+		advancePage();
+		for (int i = 0; i < 31 && !overset; ++i) {
+			const bool isOdd = (folioNumber(spec) % 2) != 0;
+			if (isOdd == wantOdd) {
+				return;
+			}
+			advancePage();
+		}
+		if (!overset) {
+			const bool isOdd = (folioNumber(spec) % 2) != 0;
+			if (isOdd != wantOdd) {
+				markOverset();
+			}
+		}
 	}
 
 	bool full(float lead) const { return cursorY + lead > contentBottom; }
@@ -1961,7 +2009,8 @@ float estimateSectionHeight(MEcs& ecs, ComposeContext& cx, TextMeasure* measure,
 	for (size_t i = start; i < blocks.size(); ++i) {
 		if (i > start && ecs.hasComponent<ecs::CStoryParagraph>(blocks[i])) {
 			const int br = ecs.getComponent<ecs::CStoryParagraph>(blocks[i]).breakType;
-			if (br == 2 || br == 3) {
+			// page / odd / even end a section; column continues across regions.
+			if (br == 2 || br == 3 || br == 4) {
 				break;
 			}
 		}
@@ -2704,6 +2753,9 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 		const auto& flow = ecs.getComponent<ecs::CStoryFlow>(job.flow);
 		const auto& blocks = flow.blocks;
 		for (size_t bi = 0; bi < blocks.size(); ++bi) {
+			if (ctx.overset) {
+				break;
+			}
 			const auto block = blocks[bi];
 			if (ecs.hasComponent<ecs::CStoryParagraph>(block)) {
 				const auto& para = ecs.getComponent<ecs::CStoryParagraph>(block);
@@ -2736,68 +2788,56 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 				}
 
 				const float topEps = unit == "mm" ? 0.5f : 0.02f;
-				const float regionTop =
-					ctx.usingFrames ? (ctx.frameY + ctx.insetT) : ctx.spec.marginTop;
-				const bool atTop = ctx.cursorY <= regionTop + topEps;
-				if (para.breakType == 1 && !atTop) {
-					// Column break - next column, frame, or page.
-					ctx.overflow();
-				} else if (para.breakType == 2 && !atTop) {
-					// Hard page break.
-					ctx.overflow();
-				} else if (para.breakType == 3 && !atTop) {
-					// Section: new page only if the whole section won't fit below.
-					const float remaining = ctx.contentBottom - ctx.cursorY;
-					const float pageBody = std::max(0.f, ctx.contentBottom - ctx.spec.marginTop);
-					const float need = estimateSectionHeight(ecs, cx, &measure, ctx, unit, blocks,
-															 bi, defaultFont);
-					if (need > remaining + topEps && need <= pageBody + topEps) {
-						ctx.overflow();
-					}
-				}
 				const bool emptyRuns =
 					para.runs.empty() || (para.runs.size() == 1 && para.runs.front().text.empty());
-				if (emptyRuns) {
-					continue;
-				}
-				// Break before a paragraph, never inside it: when the whole
-				// paragraph won't fit the space left but would fit a fresh
-				// page, overflow now. A keep pair — this style keeps next
-				// (headings) or the following style keeps previous (captions)
-				// — also reserves a taste of the following block so neither
-				// is stranded alone at a page edge. A fixed chain never moves a
-				// paragraph to another region, so this look-ahead does not apply.
-				if (!ctx.fixedChain) {
-					const float remaining = ctx.contentBottom - ctx.cursorY;
-					const float pageBody = std::max(0.f, ctx.contentBottom - ctx.spec.marginTop);
-					float need = estimateParagraphHeight(ecs, cx, &measure, ctx.contentW, unit,
-														 para, defaultFont, listIndex + 1);
-					const bool keepPair =
-						bi + 1 < blocks.size() &&
-						(styleKeepWithNext(block) || styleKeepWithPrevious(blocks[bi + 1]));
-					if (keepPair && bi + 1 < blocks.size()) {
-						float nextNeed = leadLocal * 3.f;
-						const auto next = blocks[bi + 1];
-						if (ecs.hasComponent<ecs::CStoryParagraph>(next)) {
-							nextNeed =
-								std::min(nextNeed, estimateParagraphHeight(
-													   ecs, cx, &measure, ctx.contentW, unit,
-													   ecs.getComponent<ecs::CStoryParagraph>(next),
-													   defaultFont, listIndex + 1));
+				if (!emptyRuns) {
+					// Keep pairs and fit look-ahead before placing. A fixed chain
+					// never invents a region, so look-ahead does not apply there.
+					if (!ctx.fixedChain) {
+						const float remaining = ctx.contentBottom - ctx.cursorY;
+						const float pageBody =
+							std::max(0.f, ctx.contentBottom - ctx.spec.marginTop);
+						float need = estimateParagraphHeight(ecs, cx, &measure, ctx.contentW, unit,
+															 para, defaultFont, listIndex + 1);
+						const bool keepPair =
+							bi + 1 < blocks.size() &&
+							(styleKeepWithNext(block) || styleKeepWithPrevious(blocks[bi + 1]));
+						if (keepPair && bi + 1 < blocks.size()) {
+							float nextNeed = leadLocal * 3.f;
+							const auto next = blocks[bi + 1];
+							if (ecs.hasComponent<ecs::CStoryParagraph>(next)) {
+								nextNeed = std::min(
+									nextNeed,
+									estimateParagraphHeight(
+										ecs, cx, &measure, ctx.contentW, unit,
+										ecs.getComponent<ecs::CStoryParagraph>(next), defaultFont,
+										listIndex + 1));
+							}
+							need += nextNeed;
 						}
-						need += nextNeed;
+						if (need > remaining && need <= pageBody) {
+							ctx.overflow();
+						} else if (ctx.full(leadLocal + spaceBefore)) {
+							ctx.overflow();
+						}
 					}
-					if (need > remaining && need <= pageBody) {
+					ctx.cursorY += spaceBefore;
+					emitWrapped(ecs, cx, ctx, &measure, para.runs, prefix, vis, sizeLocal,
+								leadLocal, indentLocal, defaultFont, placed, block);
+					ctx.cursorY += spaceAfter;
+				}
+				// Contract: breakType is a break *after* this paragraph.
+				if (!ctx.overset && para.breakType > 0) {
+					if (para.breakType == 1) {
 						ctx.overflow();
-					} else if (ctx.full(leadLocal + spaceBefore)) {
-						// Paragraph taller than a page: fall back to line flow.
-						ctx.overflow();
+					} else if (para.breakType == 2) {
+						ctx.advancePage();
+					} else if (para.breakType == 3) {
+						ctx.advanceToSide(true);
+					} else if (para.breakType == 4) {
+						ctx.advanceToSide(false);
 					}
 				}
-				ctx.cursorY += spaceBefore;
-				emitWrapped(ecs, cx, ctx, &measure, para.runs, prefix, vis, sizeLocal, leadLocal,
-							indentLocal, defaultFont, placed, block);
-				ctx.cursorY += spaceAfter;
 			} else if (ecs.hasComponent<ecs::CStoryImage>(block)) {
 				const auto& img = ecs.getComponent<ecs::CStoryImage>(block);
 				if (img.path.empty()) {
