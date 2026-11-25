@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "author": "Rigkid",
   "license": "MIT Rigkid Contributors",
-  "description": "Paginate rig.story.* onto CPage + CText (Setup bake). Masters, style maps, optional CSV stream.",
+  "description": "Paginate rig.story.* onto CPage + CText (Setup bake). Masters, styles, book binding codecs, optional CSV stream.",
   "dependencies": [
     {
       "name": "rigComponent",

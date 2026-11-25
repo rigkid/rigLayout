@@ -16,7 +16,10 @@
 #include "CLayout.h"
 #include "CLine.h"
 #include "CBookBinding.h"
+#include "CCoverDocument.h"
 #include "CPage.h"
+#include "CPath.h"
+#include "CRectangle.h"
 #include "CProject.h"
 #include "CRelationship.h"
 #include "CText.h"
@@ -794,6 +797,8 @@ CoverResolved resolveCover(CoverSpec spec) {
 	return out;
 }
 
+void rememberCoverDocument(MEcs &ecs, const CoverSpec &spec);
+
 CoverBuildResult buildCover(MEcs &ecs, const CoverSpec &spec,
 							const std::string &fontPath) {
 	CoverBuildResult result;
@@ -808,6 +813,7 @@ CoverBuildResult buildCover(MEcs &ecs, const CoverSpec &spec,
 				 ? buildSpread(ecs, spec, resolved, fontPath)
 				 : buildFlat(ecs, spec, resolved, fontPath);
 	if (result.ok) {
+		rememberCoverDocument(ecs, spec);
 		spdlog::info("cover '{}' {}: {:.2f} x {:.2f} {} ({} panels, {} pages)",
 					 result.title,
 					 result.mode == CoverBuildMode::Spread ? "spread" : "flat",
@@ -1041,6 +1047,648 @@ bool coverResolveGoldens(std::string &fail) {
 	}
 	fail.clear();
 	return true;
+}
+
+namespace {
+
+entt::entity coverProject(MEcs &ecs) {
+	for (auto e : ecs.view<ecs::CProject>()) {
+		return e;
+	}
+	return entt::null;
+}
+
+bool loadCoverSpec(MEcs &ecs, CoverSpec &spec) {
+	const auto proj = coverProject(ecs);
+	if (proj == entt::null || !ecs.hasComponent<ecs::CCoverDocument>(proj)) {
+		return false;
+	}
+	const auto &c = ecs.getComponent<ecs::CCoverDocument>(proj);
+	spec = {};
+	spec.unit = static_cast<CoverUnit>(std::clamp(c.unit, 0, 2));
+	spec.width = c.width;
+	spec.height = c.height;
+	spec.spine = c.spine;
+	spec.bleed = c.bleed;
+	spec.hinge = c.hinge;
+	spec.wrap = c.wrap;
+	spec.flapOrBind = c.flapOrBind;
+	spec.flap = c.flap;
+	spec.fold = c.fold;
+	spec.safety = c.safety;
+	spec.hingeMode = static_cast<HingeMode>(c.hingeMode);
+	spec.wrapMode = static_cast<WrapMode>(c.wrapMode);
+	spec.bindMode = static_cast<BindMode>(c.bindMode);
+	spec.foldMode = static_cast<FoldMode>(c.foldMode);
+	spec.buildMode = static_cast<CoverBuildMode>(c.buildMode);
+	return true;
+}
+
+bool tagged(MEcs &ecs, const char *tag) {
+	for (auto e : ecs.view<ecs::CRelationship>()) {
+		if (entityHasTag(ecs, e, tag)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void destroyTag(MEcs &ecs, const char *tag) {
+	std::vector<entt::entity> dead;
+	for (auto e : ecs.view<ecs::CRelationship>()) {
+		if (entityHasTag(ecs, e, tag)) {
+			dead.push_back(e);
+		}
+	}
+	for (auto e : dead) {
+		ecs.destroyEntity(e);
+	}
+}
+
+entt::entity registrationLayer(MEcs &ecs) {
+	return createDocumentLayer(ecs, "Registration", nextDocumentLayerOrder(ecs), 0.45f, 0.28f,
+							   0.22f);
+}
+
+entt::entity placeTaggedText(MEcs &ecs, entt::entity page, entt::entity layer, float x, float y,
+							 const std::string &text, float fontSize, const char *tag,
+							 entt::entity font) {
+	auto e = ecs.createEntity(tag);
+	ecs::CText t;
+	t.text = text;
+	t.fontSize = fontSize;
+	t.rgba = {0.12f, 0.12f, 0.14f, 1.f};
+	t.font = font;
+	ecs.addComponent(e, t);
+	ecs::CTransform xf;
+	xf.position = {x, y, 0.f};
+	ecs.addComponent(e, xf);
+	ecs.addComponent(e, ecs::CRelationship{page});
+	assignDocumentLayer(ecs, e, layer);
+	tagEntity(ecs, e, tag);
+	return e;
+}
+
+float itemOriginX(MEcs &ecs, entt::entity e) {
+	if (!ecs.hasComponent<ecs::CTransform>(e)) {
+		return 0.f;
+	}
+	return ecs.getComponent<ecs::CTransform>(e).position.x;
+}
+
+void shiftPastSpine(MEcs &ecs, entt::entity page, entt::entity guides, float spineRight,
+					float delta) {
+	if (std::abs(delta) < kEps) {
+		return;
+	}
+	for (auto e : ecs.view<ecs::CRelationship>()) {
+		if (ecs.getComponent<ecs::CRelationship>(e).parent != page) {
+			continue;
+		}
+		if (guides != entt::null && itemDocumentLayer(ecs, e) == guides) {
+			continue;
+		}
+		if (ecs.hasComponent<ecs::CRectangle>(e) && ecs.hasComponent<ecs::CTransform>(e)) {
+			auto &rect = ecs.getComponent<ecs::CRectangle>(e);
+			auto &xf = ecs.getComponent<ecs::CTransform>(e);
+			const float left = xf.position.x + rect.x;
+			const float right = left + rect.width;
+			if (left >= spineRight - kEps) {
+				xf.position.x += delta;
+			} else if (right > spineRight + kEps) {
+				rect.width = std::max(spineRight - left, rect.width + delta);
+			}
+			continue;
+		}
+		if (ecs.hasComponent<ecs::CPath>(e)) {
+			const float ox = itemOriginX(ecs, e);
+			auto &path = ecs.getComponent<ecs::CPath>(e);
+			for (auto &cmd : path.commands) {
+				if (ox + cmd.p.x >= spineRight - kEps) {
+					cmd.p.x += delta;
+				}
+				if (ox + cmd.c1.x >= spineRight - kEps) {
+					cmd.c1.x += delta;
+				}
+				if (ox + cmd.c2.x >= spineRight - kEps) {
+					cmd.c2.x += delta;
+				}
+			}
+			continue;
+		}
+		if (ecs.hasComponent<ecs::CLine>(e)) {
+			const float ox = itemOriginX(ecs, e);
+			auto &line = ecs.getComponent<ecs::CLine>(e);
+			if (ox + line.x1 >= spineRight - kEps) {
+				line.x1 += delta;
+			}
+			if (ox + line.x2 >= spineRight - kEps) {
+				line.x2 += delta;
+			}
+			continue;
+		}
+		if (ecs.hasComponent<ecs::CTransform>(e) && itemOriginX(ecs, e) >= spineRight - kEps) {
+			ecs.getComponent<ecs::CTransform>(e).position.x += delta;
+		}
+	}
+}
+
+void destroyGuideItems(MEcs &ecs, entt::entity guides) {
+	if (guides == entt::null) {
+		return;
+	}
+	std::vector<entt::entity> dead;
+	for (auto e : ecs.view<ecs::CRelationship>()) {
+		if (itemDocumentLayer(ecs, e) == guides) {
+			dead.push_back(e);
+		}
+	}
+	for (auto e : dead) {
+		ecs.destroyEntity(e);
+	}
+}
+
+CoverUnit unitOf(const ecs::CPage &page) {
+	if (page.unit == "in") {
+		return CoverUnit::Inch;
+	}
+	if (page.unit == "pt") {
+		return CoverUnit::Pt;
+	}
+	return CoverUnit::Mm;
+}
+
+int isbn13Check(const std::string &d12) {
+	int sum = 0;
+	for (int i = 0; i < 12; ++i) {
+		const int digit = d12[static_cast<size_t>(i)] - '0';
+		sum += digit * ((i % 2 == 0) ? 1 : 3);
+	}
+	return (10 - (sum % 10)) % 10;
+}
+
+/// 13 digits, or empty when the check digit is wrong.
+std::string normalizeIsbn(const std::string &raw) {
+	std::string d;
+	d.reserve(raw.size());
+	for (unsigned char c : raw) {
+		if (c >= '0' && c <= '9') {
+			d.push_back(static_cast<char>(c));
+		} else if (c == 'x' || c == 'X') {
+			d.push_back('X');
+		}
+	}
+	if (d.size() == 10) {
+		int sum = 0;
+		for (int i = 0; i < 9; ++i) {
+			if (d[static_cast<size_t>(i)] < '0' || d[static_cast<size_t>(i)] > '9') {
+				return {};
+			}
+			sum += (d[static_cast<size_t>(i)] - '0') * (10 - i);
+		}
+		const char last = d[9];
+		const int check = (last == 'X') ? 10 : (last - '0');
+		if ((11 - (sum % 11)) % 11 != check) {
+			return {};
+		}
+		std::string isbn = "978" + d.substr(0, 9);
+		isbn.push_back(static_cast<char>('0' + isbn13Check(isbn)));
+		return isbn;
+	}
+	if (d.size() == 13) {
+		for (char c : d) {
+			if (c < '0' || c > '9') {
+				return {};
+			}
+		}
+		if (isbn13Check(d) != (d[12] - '0')) {
+			return {};
+		}
+		return d;
+	}
+	return {};
+}
+
+void addRect(ecs::CPath &path, float x, float y, float w, float h) {
+	using Cmd = ecs::CPath::Cmd;
+	ecs::CPath::Command cmd;
+	cmd.type = Cmd::MoveTo;
+	cmd.p = {x, y};
+	path.commands.push_back(cmd);
+	cmd.type = Cmd::LineTo;
+	cmd.p = {x + w, y};
+	path.commands.push_back(cmd);
+	cmd.p = {x + w, y + h};
+	path.commands.push_back(cmd);
+	cmd.p = {x, y + h};
+	path.commands.push_back(cmd);
+	cmd.type = Cmd::Close;
+	path.commands.push_back(cmd);
+}
+
+entt::entity placePath(MEcs &ecs, entt::entity page, entt::entity layer, ecs::CPath path,
+					   const glm::vec4 &fill, bool stroke, const char *tag) {
+	auto e = ecs.createEntity(tag);
+	ecs.addComponent(e, std::move(path));
+	ecs::CDrawStyle style;
+	style.hasFill = fill.a > 0.f;
+	style.setFillColor(fill.r, fill.g, fill.b, fill.a);
+	style.hasStroke = stroke;
+	style.setStrokeColor(0.15f, 0.15f, 0.16f, 1.f);
+	style.strokeWidth = 0.4f;
+	ecs.addComponent(e, style);
+	ecs.addComponent(e, ecs::CTransform{});
+	ecs.addComponent(e, ecs::CRelationship{page});
+	assignDocumentLayer(ecs, e, layer);
+	tagEntity(ecs, e, tag);
+	return e;
+}
+
+/// EAN-13 modules. Empty when @p isbn is not 13 digits.
+std::string ean13Modules(const std::string &isbn) {
+	static const char *L[] = {"0001101", "0011001", "0010011", "0111101", "0100011",
+							  "0110001", "0101111", "0111011", "0110111", "0001011"};
+	static const char *G[] = {"0100111", "0110011", "0011011", "0100001", "0011101",
+							  "0111001", "0000101", "0010001", "0001001", "0010111"};
+	static const char *R[] = {"1110010", "1100110", "1101100", "1000010", "1011100",
+							  "1001110", "1010000", "1000100", "1001000", "1110100"};
+	static const char *parity[] = {"LLLLLL", "LLGLGG", "LLGGLG", "LLGGGL", "LGLLGG",
+								   "LGGLLG", "LGGGLL", "LGLGLG", "LGLGGL", "LGGLGL"};
+	if (isbn.size() != 13) {
+		return {};
+	}
+	const char *par = parity[isbn[0] - '0'];
+	std::string bits = "101";
+	for (int i = 0; i < 6; ++i) {
+		const int d = isbn[static_cast<size_t>(i + 1)] - '0';
+		bits += (par[i] == 'G') ? G[d] : L[d];
+	}
+	bits += "01010";
+	for (int i = 0; i < 6; ++i) {
+		bits += R[isbn[static_cast<size_t>(i + 7)] - '0'];
+	}
+	bits += "101";
+	return bits;
+}
+
+struct BarcodeBox {
+	entt::entity page{entt::null};
+	float x0 = 0.f;
+	float y0 = 0.f;
+	float w = 0.f;
+	float h = 0.f;
+	CoverUnit unit = CoverUnit::Mm;
+};
+
+BarcodeBox barcodeBox(MEcs &ecs, entt::entity preferPage) {
+	BarcodeBox box;
+	CoverSpec spec;
+	const bool have = loadCoverSpec(ecs, spec);
+	const CoverResolved resolved = have ? resolveCover(spec) : CoverResolved{};
+	auto pages = documentPagesSorted(ecs);
+	entt::entity back = entt::null;
+	entt::entity cover = entt::null;
+	for (auto page : pages) {
+		const auto &sheet = ecs.getComponent<ecs::CPage>(page);
+		if (sheet.name == "Back") {
+			back = page;
+		} else if (sheet.name == "Cover") {
+			cover = page;
+		}
+	}
+	if (back != entt::null) {
+		const auto &sheet = ecs.getComponent<ecs::CPage>(back);
+		box.page = back;
+		box.unit = have ? spec.unit : unitOf(sheet);
+		barcodeKeepOutInPageUnit(box.unit, box.w, box.h);
+		const float safety = have ? resolved.safety : sheet.marginLeft;
+		box.w = std::min(box.w, std::max(1.f, sheet.width - safety * 2.f));
+		box.h = std::min(box.h, std::max(1.f, sheet.height - safety * 2.f));
+		box.x0 = safety;
+		box.y0 = sheet.height - safety - box.h;
+		return box;
+	}
+	if (cover != entt::null && resolved.ok) {
+		const auto &sheet = ecs.getComponent<ecs::CPage>(cover);
+		box.page = cover;
+		box.unit = spec.unit;
+		for (const auto &panel : resolved.panels) {
+			if (panel.label != "Back") {
+				continue;
+			}
+			barcodeKeepOutInPageUnit(box.unit, box.w, box.h);
+			box.w = std::min(box.w, std::max(1.f, panel.width - resolved.safety * 2.f));
+			box.h = std::min(box.h, std::max(1.f, sheet.height - resolved.safety * 2.f));
+			box.x0 = panel.x + resolved.safety;
+			box.y0 = sheet.height - resolved.safety - box.h;
+			return box;
+		}
+	}
+	if (preferPage != entt::null && ecs.hasComponent<ecs::CPage>(preferPage)) {
+		const auto &sheet = ecs.getComponent<ecs::CPage>(preferPage);
+		box.page = preferPage;
+		box.unit = unitOf(sheet);
+		barcodeKeepOutInPageUnit(box.unit, box.w, box.h);
+		const float safety = std::max(sheet.marginLeft, sheet.bleedLeft);
+		box.w = std::min(box.w, std::max(1.f, sheet.width - safety * 2.f));
+		box.h = std::min(box.h, std::max(1.f, sheet.height - safety * 2.f));
+		box.x0 = safety;
+		box.y0 = sheet.height - safety - box.h;
+	}
+	return box;
+}
+
+} // namespace
+
+void rememberCoverDocument(MEcs &ecs, const CoverSpec &spec) {
+	const auto proj = coverProject(ecs);
+	if (proj == entt::null) {
+		return;
+	}
+	ecs::CCoverDocument doc;
+	if (ecs.hasComponent<ecs::CCoverDocument>(proj)) {
+		doc = ecs.getComponent<ecs::CCoverDocument>(proj);
+	}
+	doc.unit = static_cast<int>(spec.unit);
+	doc.width = spec.width;
+	doc.height = spec.height;
+	doc.spine = spec.spine;
+	doc.bleed = spec.bleed;
+	doc.hinge = spec.hinge;
+	doc.wrap = spec.wrap;
+	doc.flapOrBind = spec.flapOrBind;
+	doc.flap = spec.flap;
+	doc.fold = spec.fold;
+	doc.safety = spec.safety;
+	doc.hingeMode = static_cast<int>(spec.hingeMode);
+	doc.wrapMode = static_cast<int>(spec.wrapMode);
+	doc.bindMode = static_cast<int>(spec.bindMode);
+	doc.foldMode = static_cast<int>(spec.foldMode);
+	doc.buildMode = static_cast<int>(spec.buildMode);
+	if (ecs.hasComponent<ecs::CCoverDocument>(proj)) {
+		ecs.getComponent<ecs::CCoverDocument>(proj) = doc;
+	} else {
+		ecs.addComponent(proj, doc);
+	}
+}
+
+std::string correctCoverSpine(MEcs &ecs, float newSpine, const std::string &fontPath) {
+	CoverSpec spec;
+	if (!loadCoverSpec(ecs, spec)) {
+		return "This document was not built with New Cover.";
+	}
+	if (newSpine <= kEps) {
+		return "Spine width has to be greater than zero.";
+	}
+	const CoverResolved before = resolveCover(spec);
+	if (!before.ok) {
+		return before.error.empty() ? "Could not read the cover." : before.error;
+	}
+	spec.spine = newSpine;
+	const CoverResolved after = resolveCover(spec);
+	if (!after.ok) {
+		return after.error.empty() ? "That spine does not resolve." : after.error;
+	}
+	if (before.panels.size() != after.panels.size()) {
+		return "That spine changes the panel count. Build the cover again.";
+	}
+	float spineRight = 0.f;
+	bool hadSpine = false;
+	for (const auto &panel : before.panels) {
+		if (panel.label == "Spine") {
+			spineRight = panel.x + panel.width;
+			hadSpine = true;
+		}
+	}
+	if (!hadSpine) {
+		return "This cover has no spine panel. Build it again with a spine.";
+	}
+	const float delta = after.spine - before.spine;
+	const bool refreshSlug = tagged(ecs, "cover-slug");
+	if (spec.buildMode == CoverBuildMode::Spread) {
+		bool found = false;
+		for (auto page : documentPagesSorted(ecs)) {
+			auto &sheet = ecs.getComponent<ecs::CPage>(page);
+			if (sheet.name == "Spine") {
+				sheet.width = after.spine;
+				found = true;
+			}
+		}
+		for (auto e : ecs.view<ecs::CLayoutMaster, ecs::CPage>()) {
+			if (ecs.getComponent<ecs::CLayoutMaster>(e).side == 4) {
+				ecs.getComponent<ecs::CPage>(e).width = after.spine;
+			}
+		}
+		if (!found) {
+			return "Could not find the Spine page.";
+		}
+	} else {
+		auto pages = documentPagesSorted(ecs);
+		if (pages.empty()) {
+			return "The cover has no page.";
+		}
+		entt::entity sheet = pages.front();
+		for (auto page : pages) {
+			if (ecs.getComponent<ecs::CPage>(page).name == "Cover") {
+				sheet = page;
+			}
+		}
+		ecs.getComponent<ecs::CPage>(sheet).width = after.sheetWidth;
+		const auto guides = findDocumentLayerByName(ecs, "Cover Guides");
+		destroyGuideItems(ecs, guides);
+		shiftPastSpine(ecs, sheet, guides, spineRight, delta);
+		decorateFlatGuides(ecs, sheet, guides == entt::null
+										   ? createDocumentLayer(ecs, "Cover Guides", 0, 0.55f,
+																 0.45f, 0.70f)
+										   : guides,
+						   after, ensureFont(ecs, fontPath));
+		if (guides == entt::null) {
+			tagEntity(ecs, findDocumentLayerByName(ecs, "Cover Guides"), "guide");
+		}
+	}
+	rememberCoverDocument(ecs, spec);
+	if (refreshSlug) {
+		const auto proj = coverProject(ecs);
+		const auto &doc = ecs.getComponent<ecs::CCoverDocument>(proj);
+		return placeCoverSlug(ecs, doc.finish, doc.profile, fontPath);
+	}
+	return {};
+}
+
+std::string placeCoverSlug(MEcs &ecs, const std::string &finish, const std::string &profile,
+						   const std::string &fontPath) {
+	CoverSpec spec;
+	if (!loadCoverSpec(ecs, spec)) {
+		return "This document was not built with New Cover.";
+	}
+	const CoverResolved resolved = resolveCover(spec);
+	if (!resolved.ok) {
+		return resolved.error.empty() ? "Could not read the cover." : resolved.error;
+	}
+	const auto proj = coverProject(ecs);
+	auto &doc = ecs.getComponent<ecs::CCoverDocument>(proj);
+	doc.finish = finish;
+	doc.profile = profile;
+
+	const float slugH = std::max(convertCoverMeasure(6.f, CoverUnit::Mm, spec.unit),
+								 7.f * ((spec.unit == CoverUnit::Mm)	 ? (25.4f / 72.f)
+										: (spec.unit == CoverUnit::Pt) ? 1.f
+																		: (1.f / 72.f)));
+	auto pages = documentPagesSorted(ecs);
+	if (pages.empty()) {
+		return "The cover has no page.";
+	}
+	for (auto page : pages) {
+		auto &sheet = ecs.getComponent<ecs::CPage>(page);
+		sheet.slugBottom = std::max(sheet.slugBottom, slugH);
+	}
+	destroyTag(ecs, "cover-slug");
+	const auto &host = ecs.getComponent<ecs::CPage>(pages.front());
+	const float pt = (spec.unit == CoverUnit::Mm)	  ? (25.4f / 72.f)
+					 : (spec.unit == CoverUnit::Pt) ? 1.f
+													: (1.f / 72.f);
+	char line[320];
+	const char *u = unitSuffix(spec.unit);
+	if (spec.unit == CoverUnit::Inch) {
+		std::snprintf(line, sizeof(line),
+					  "Trim %.3f x %.3f %s   Spine %.3f %s   Bleed %.3f %s   Sheet %.3f x %.3f %s",
+					  resolved.pageWidth, resolved.pageHeight, u, resolved.spine, u, resolved.bleed,
+					  u, resolved.sheetWidth, resolved.sheetHeight, u);
+	} else {
+		std::snprintf(line, sizeof(line),
+					  "Trim %.1f x %.1f %s   Spine %.1f %s   Bleed %.1f %s   Sheet %.1f x %.1f %s",
+					  resolved.pageWidth, resolved.pageHeight, u, resolved.spine, u, resolved.bleed,
+					  u, resolved.sheetWidth, resolved.sheetHeight, u);
+	}
+	std::string text = line;
+	if (!finish.empty()) {
+		text += "   Finish: " + finish;
+	}
+	if (!profile.empty()) {
+		text += "   Profile: " + profile;
+	}
+	const auto layer = registrationLayer(ecs);
+	placeTaggedText(ecs, pages.front(), layer, host.bleedLeft,
+					host.height + host.bleedBottom, text, 7.f * pt, "cover-slug",
+					ensureFont(ecs, fontPath));
+	return {};
+}
+
+std::string placeIsbnBarcode(MEcs &ecs, const std::string &isbn, const std::string &fontPath,
+							 entt::entity preferPage) {
+	const std::string digits = normalizeIsbn(isbn);
+	if (digits.empty()) {
+		return "That ISBN check digit is wrong. Use 10 or 13 digits.";
+	}
+	const std::string bits = ean13Modules(digits);
+	if (bits.size() != 95) {
+		return "Could not encode that ISBN.";
+	}
+	const BarcodeBox box = barcodeBox(ecs, preferPage);
+	if (box.page == entt::null || box.w < kEps || box.h < kEps) {
+		return "Open a page to place the barcode on.";
+	}
+	destroyTag(ecs, "cover-barcode");
+	const auto layer = registrationLayer(ecs);
+	const float quiet = 9.f;
+	const float modules = static_cast<float>(bits.size()) + quiet * 2.f;
+	const float moduleW = box.w / modules;
+	const float barH = box.h * 0.72f;
+	const float xBars = box.x0 + quiet * moduleW;
+
+	ecs::CPath paper;
+	addRect(paper, box.x0, box.y0, box.w, box.h);
+	placePath(ecs, box.page, layer, std::move(paper), {1.f, 1.f, 1.f, 1.f}, false, "cover-barcode");
+
+	ecs::CPath bars;
+	size_t i = 0;
+	while (i < bits.size()) {
+		if (bits[i] != '1') {
+			++i;
+			continue;
+		}
+		const size_t start = i;
+		while (i < bits.size() && bits[i] == '1') {
+			++i;
+		}
+		const float x = xBars + static_cast<float>(start) * moduleW;
+		const float w = static_cast<float>(i - start) * moduleW;
+		const bool guard = start < 3 || (start >= 45 && start < 50) || start >= 92;
+		const float h = guard ? barH + box.h * 0.08f : barH;
+		addRect(bars, x, box.y0, w, h);
+	}
+	placePath(ecs, box.page, layer, std::move(bars), {0.f, 0.f, 0.f, 1.f}, false, "cover-barcode");
+
+	const float pt = (box.unit == CoverUnit::Mm)   ? (25.4f / 72.f)
+					 : (box.unit == CoverUnit::Pt) ? 1.f
+												   : (1.f / 72.f);
+	placeTaggedText(ecs, box.page, layer, xBars, box.y0 + barH + pt, digits, 8.f * pt,
+					"cover-barcode", ensureFont(ecs, fontPath));
+
+	if (const auto proj = coverProject(ecs); proj != entt::null &&
+											 ecs.hasComponent<ecs::CCoverDocument>(proj)) {
+		ecs.getComponent<ecs::CCoverDocument>(proj).isbn = digits;
+	}
+	return {};
+}
+
+CoverBuildResult buildEndpapers(MEcs &ecs, float width, float height, float bleed, CoverUnit unit,
+								const std::string &fontPath) {
+	CoverBuildResult result;
+	if (width <= kEps || height <= kEps) {
+		result.error = "Endpaper width and height have to be greater than zero.";
+		return result;
+	}
+	bleed = std::max(0.f, bleed);
+	auto project = ecs.createEntity("project");
+	ecs::CProject meta;
+	meta.title = "Endpapers";
+	meta.defaultUnit = unitSuffix(unit);
+	ecs.addComponent(project, meta);
+	ecs::CLayoutFacing facing;
+	facing.enabled = true;
+	facing.binding = 0;
+	ecs.addComponent(project, facing);
+
+	const char *names[] = {"Front stuckdown", "Front endpaper", "Back endpaper", "Back stuckdown"};
+	std::vector<entt::entity> pages;
+	for (int i = 0; i < 4; ++i) {
+		auto page = ecs.createEntity(std::string("page-") + std::to_string(i));
+		ecs::CPage sheet;
+		sheet.name = names[i];
+		sheet.index = i;
+		sheet.unit = meta.defaultUnit;
+		sheet.width = width;
+		sheet.height = height;
+		sheet.bleedTop = sheet.bleedRight = sheet.bleedBottom = sheet.bleedLeft = bleed;
+		ecs.addComponent(page, sheet);
+		pages.push_back(page);
+	}
+	const auto font = ensureFont(ecs, fontPath);
+	const auto art = createDocumentLayer(ecs, "Art", 1, 0.25f, 0.45f, 0.7f);
+	const float pt = (unit == CoverUnit::Mm)   ? (25.4f / 72.f)
+					 : (unit == CoverUnit::Pt) ? 1.f
+											   : (1.f / 72.f);
+	for (int i : {1, 2}) {
+		ecs::CPath frame;
+		addRect(frame, -bleed, -bleed, width + bleed * 2.f, height + bleed * 2.f);
+		placePath(ecs, pages[static_cast<size_t>(i)], art, std::move(frame), {0.f, 0.f, 0.f, 0.f},
+				  true, "endpaper");
+		placeTaggedText(ecs, pages[static_cast<size_t>(i)], art, width * 0.08f, height * 0.08f,
+						"Endpaper", 11.f * pt, "endpaper", font);
+	}
+	for (int i : {0, 3}) {
+		placeTaggedText(ecs, pages[static_cast<size_t>(i)], art, width * 0.28f, height * 0.46f,
+						"< Stuckdown >", 12.f * pt, "endpaper", font);
+	}
+	result.ok = true;
+	result.pages = 4;
+	result.panels = 4;
+	result.sheetWidth = width;
+	result.sheetHeight = height;
+	result.unit = meta.defaultUnit;
+	result.title = meta.title;
+	return result;
 }
 
 } // namespace layout

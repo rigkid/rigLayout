@@ -297,7 +297,8 @@ void LayoutApp::writePdf() {
 		return;
 	}
 	m_pdfPath = (fs::path(AppPaths::getDataDir()) / "export" / "folio.pdf").string();
-	if (!pdf->writeFile(m_pdfPath)) {
+	const auto written = pdf->writeFile(m_pdfPath);
+	if (!written.ok) {
 		spdlog::error("folio: PDF emit failed");
 		if (m_smoke) {
 			std::exit(1);

@@ -2,6 +2,9 @@
 
 Compose engine: maps semantic `rig.story.*` through visual `rig.layout.*` styles onto
 `CPage` + placed `CText`. Bake runs in Setup / on demand - not every frame.
+Book binding (`rig.book.binding`, `CBookBinding`) and publication extent
+(`pageCount`, `productForm` on `CBookPublication`) are filed here.
+`computedSpine` turns binding plus page count into a cover spine.
 
 PDF emit stays in **rigPdf** (leaf). [Relay](https://github.com/GitBruno/relayout) is a host; this pack is the bake.
 

@@ -13,6 +13,7 @@
  * bleed unchanged.
  */
 
+#include <entt/entt.hpp>
 #include <string>
 #include <vector>
 
@@ -150,6 +151,36 @@ bool coverResolveGoldens(std::string& fail);
 
 /** @brief CLayoutMaster.side for a cover panel label; -1 if not a cover role. */
 int coverMasterSideForLabel(const std::string& label);
+
+/**
+ * @brief Change the spine of a cover this session built.
+ * @return Empty on success, otherwise a reason.
+ * @details Spread covers resize the Spine page. A flat sheet shifts art to the
+ * right of the spine and redraws the guide layer.
+ */
+std::string correctCoverSpine(MEcs& ecs, float newSpine, const std::string& fontPath);
+
+/**
+ * @brief Write trim, spine, bleed, and sheet size into the bottom slug.
+ * @param finish Optional finish line (matte, gloss). Empty omits it.
+ * @param profile Optional colour-profile name. Empty omits it.
+ */
+std::string placeCoverSlug(MEcs& ecs, const std::string& finish, const std::string& profile,
+						   const std::string& fontPath);
+
+/**
+ * @brief Draw an ISBN-13 (or ISBN-10) EAN barcode on the Back panel.
+ * @param preferPage Used when the document has no Back panel.
+ */
+std::string placeIsbnBarcode(MEcs& ecs, const std::string& isbn, const std::string& fontPath,
+							 entt::entity preferPage);
+
+/**
+ * @brief Four-page endpaper document: stuckdown, endpaper spread, stuckdown.
+ * @details The middle pages carry an empty bleed frame ready for placed art.
+ */
+CoverBuildResult buildEndpapers(MEcs& ecs, float width, float height, float bleed, CoverUnit unit,
+								const std::string& fontPath);
 
 } // namespace layout
 } // namespace rigkit

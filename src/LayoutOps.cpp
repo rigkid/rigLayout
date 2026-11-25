@@ -11,6 +11,7 @@
 #include "CLine.h"
 #include "CPath.h"
 #include "CProject.h"
+#include "DocumentEnvelope.h"
 #include "CRectangle.h"
 #include "CRelationship.h"
 #include "CStory.h"
@@ -728,10 +729,9 @@ std::string pageUnitOf(MEcs& ecs, entt::entity e) {
 		}
 		cur = parent;
 	}
-	for (auto project : ecs.view<ecs::CProject>()) {
-		const auto& unit = ecs.getComponent<ecs::CProject>(project).defaultUnit;
-		if (!unit.empty()) {
-			return unit;
+	if (const ecs::CProject* project = project::documentProject(ecs.registry())) {
+		if (!project->defaultUnit.empty()) {
+			return project->defaultUnit;
 		}
 	}
 	return "in";

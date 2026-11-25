@@ -75,6 +75,7 @@ struct CLayoutBake {
 	bool baked = true;
 	float width = 0.f;					 ///< measured advance in page units (0 = unknown)
 	entt::entity storyBlock{entt::null}; ///< source story paragraph / image / table block
+	entt::entity frame{entt::null};		 ///< text frame that owned this ink when composed
 	int tableColumn = -1;
 	int tableRow = -1;
 };

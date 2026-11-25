@@ -253,7 +253,8 @@ void sortImagePathsByName(std::vector<std::string>& paths);
 /** @brief Resolve an image link against the open project folders; empty when none is set. */
 std::string resolvePlacedImagePath(MEcs& ecs, const std::string& path);
 
-/** @brief Frame size for dropping @p path on @p page: margin width, aspect from the file. */
+/** @brief Frame size for dropping @p path on @p page: margin width, aspect from the file.
+ *  @details Reads the file header on each call. */
 void imageFrameSize(const ecs::CPage& page, const std::string& path, float& w, float& h);
 
 /** @brief Image frame on @p page at (x, y) in page units, fit `contain`. Null on bad input. */
@@ -330,7 +331,9 @@ std::string pageUnitOf(MEcs& ecs, entt::entity e);
 /** @brief Layout pixels per page-local unit for the page that owns @p e. */
 float imagePxPerLocal(MEcs& ecs, entt::entity e);
 
-/** @brief Effective ppi of the placed image in @p e (the lower of x and y). */
+/** @brief Effective ppi of the placed image in @p e (the lower of x and y).
+ *  @details Pixel size is kept on the frame for that resolved path. A new path reads the file
+ *  again. The same path is not watched for edits on disk. */
 bool imageFrameEffectivePpi(MEcs& ecs, entt::entity e, float& ppi, int* pixelWidth = nullptr);
 
 /** @brief Print-resolution bands. */
@@ -340,7 +343,7 @@ ImagePpiGrade gradeImagePpi(float ppi);
 /** @brief True when the link is empty or the file does not exist. */
 bool imageLinkMissing(MEcs& ecs, const std::string& path);
 
-/** @brief Where the content sits inside the frame (needs the file's pixel size). */
+/** @brief Where the content sits inside the frame. Uses the pixel size kept on the frame. */
 bool imageContentPlacement(MEcs& ecs, entt::entity e, ecs::ImageContentPlacement& out);
 
 /** @brief Point image @p e at @p path. False when it has no `CAssetRef`. */
@@ -363,6 +366,16 @@ std::vector<std::pair<entt::entity, std::string>> planRelinkFromFolder(MEcs& ecs
 
 /** @brief True for a story text frame or a rectangle carrying `CText`. */
 bool isTextFrameEntity(MEcs& ecs, entt::entity e);
+
+/**
+ * @brief Composed ink (`CLayoutBake`) that belongs to @p frame.
+ * @details Prefers `CLayoutBake::frame`. When that is unset (legacy compose),
+ * falls back to bake runs whose midpoint sits in the frame's page box.
+ */
+std::vector<entt::entity> collectTextFrameInk(MEcs& ecs, entt::entity frame);
+
+/** @brief Translate collected bake ink by page units (transform only). */
+void translateTextFrameInk(MEcs& ecs, const std::vector<entt::entity>& ink, float dx, float dy);
 
 /** @brief What a text frame merge will do. */
 struct TextFrameMergePlan {

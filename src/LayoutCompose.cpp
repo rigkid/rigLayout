@@ -13,6 +13,7 @@
 #include "CLine.h"
 #include "CPage.h"
 #include "CProject.h"
+#include "DocumentEnvelope.h"
 #include "CRectangle.h"
 #include "CRelationship.h"
 #include "CStory.h"
@@ -59,6 +60,7 @@ struct ComposeContext {
 
 	entt::entity bakeLayer{entt::null};
 	int bakeOrder = -1; ///< >= 0: inherit the frame's CLayer.order (InDesign z)
+	entt::entity bakeFrame{entt::null}; ///< active text frame for CLayoutBake::frame
 	int tableColumn = -1;
 	int tableRow = -1;
 };
@@ -376,6 +378,7 @@ entt::entity placeText(MEcs& ecs, ComposeContext& cx, entt::entity page, float x
 	dressText(ecs, cx, t, style, fontSizePage, defaultFont, charStyle);
 	CLayoutBake bake;
 	bake.storyBlock = storyBlock;
+	bake.frame = cx.bakeFrame;
 	bake.tableColumn = cx.tableColumn;
 	bake.tableRow = cx.tableRow;
 	if (measure) {
@@ -447,6 +450,7 @@ entt::entity placeSwatch(MEcs& ecs, ComposeContext& cx, entt::entity page, float
 	ecs.addComponent(e, rel);
 	CLayoutBake bake;
 	bake.storyBlock = storyBlock;
+	bake.frame = cx.bakeFrame;
 	bake.tableColumn = cx.tableColumn;
 	bake.tableRow = cx.tableRow;
 	ecs.addComponent(e, bake);
@@ -479,6 +483,7 @@ entt::entity placeImage(MEcs& ecs, ComposeContext& cx, entt::entity page, float 
 	ecs.addComponent(e, rel);
 	CLayoutBake bake;
 	bake.storyBlock = storyBlock;
+	bake.frame = cx.bakeFrame;
 	bake.tableColumn = cx.tableColumn;
 	bake.tableRow = cx.tableRow;
 	ecs.addComponent(e, bake);
@@ -665,10 +670,9 @@ int documentPageCount(MEcs& ecs) {
 }
 
 std::string projectTitle(MEcs& ecs) {
-	for (auto e : ecs.view<ecs::CProject>()) {
-		const auto& p = ecs.getComponent<ecs::CProject>(e);
-		if (!p.title.empty()) {
-			return p.title;
+	if (const ecs::CProject* p = project::documentProject(ecs.registry())) {
+		if (!p->title.empty()) {
+			return p->title;
 		}
 	}
 	return {};
@@ -815,6 +819,9 @@ struct PlaceCtx {
 		contentW = spec.width - spec.marginLeft - spec.marginRight;
 		contentBottom = spec.height - spec.marginBottom;
 		pose = Pose2{};
+		if (cx) {
+			cx->bakeFrame = entt::null;
+		}
 	}
 
 	void bind(entt::entity e) {
@@ -890,6 +897,7 @@ struct PlaceCtx {
 		}
 		cx->bakeOrder =
 			ecs->hasComponent<ecs::CLayer>(f) ? ecs->getComponent<ecs::CLayer>(f).order : -1;
+		cx->bakeFrame = f;
 		bindColumn();
 		return true;
 	}
@@ -2422,8 +2430,10 @@ int stampChromeFlow(MEcs& ecs, ComposeContext& cx, TextMeasure* measure, entt::e
 		} else if (vis.alignment == 2) {
 			x += frameW - w;
 		}
+		cx.bakeFrame = child;
 		auto e = placeText(ecs, cx, page, x, cursorY, text, vis, size, fallbackFont, measure,
 						   entt::null, block, pose);
+		cx.bakeFrame = entt::null;
 		ecs.addComponent(e, CLayoutMasterItem{1});
 		ecs.addComponent(e, CLayoutMasterSource{child, false});
 		++made;

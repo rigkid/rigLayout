@@ -6,6 +6,7 @@
 #include "CImageFit.h"
 #include "CLayout.h"
 #include "CProject.h"
+#include "DocumentEnvelope.h"
 #include "CRectangle.h"
 #include "CRelationship.h"
 #include "CStory.h"
@@ -199,12 +200,10 @@ std::string resolvePlacedImagePath(MEcs& ecs, const std::string& path) {
 		return {};
 	}
 	std::vector<std::string> roots;
-	for (auto e : ecs.view<ecs::CProject>()) {
-		const auto& meta = ecs.getComponent<ecs::CProject>(e);
-		if (meta.path.empty()) {
-			continue;
+	if (const ecs::CProject* meta = project::documentProject(ecs.registry())) {
+		if (!meta->path.empty()) {
+			roots.push_back(fs::path(meta->path).parent_path().string());
 		}
-		roots.push_back(fs::path(meta.path).parent_path().string());
 	}
 	return project::resolvePacketAssetPath(roots, path);
 }
@@ -214,7 +213,7 @@ void imageFrameSize(const ecs::CPage& page, const std::string& path, float& w, f
 	w = std::max(page.width - page.marginLeft - page.marginRight, defaultW);
 	int pw = 0;
 	int ph = 0;
-	if (rig::image::sizeCached(path, pw, ph) && pw > 0 && ph > 0) {
+	if (rig::image::size(path, pw, ph) && pw > 0 && ph > 0) {
 		h = w * (static_cast<float>(ph) / static_cast<float>(pw));
 		const float maxH = std::max(page.height - page.marginTop - page.marginBottom, h);
 		if (h > maxH) {
@@ -558,6 +557,46 @@ bool textFrameInGutterKeepOut(MEcs& ecs, entt::entity frame, float keepOutInches
 	return x < keep;
 }
 
+namespace {
+
+/// Pixel size of one resolved link, stored on the image frame. Not serialized.
+/// A new resolved path replaces it. The file at that path is not watched.
+struct LinkedImageSize {
+	std::string path;
+	int w = 0;
+	int h = 0;
+};
+
+bool linkedImagePixels(MEcs& ecs, entt::entity e, const std::string& refPath, int& w, int& h) {
+	w = 0;
+	h = 0;
+	const std::string resolved = resolvePlacedImagePath(ecs, refPath);
+	if (resolved.empty()) {
+		return false;
+	}
+	if (ecs.hasComponent<LinkedImageSize>(e)) {
+		const auto& known = ecs.getComponent<LinkedImageSize>(e);
+		if (known.path == resolved) {
+			w = known.w;
+			h = known.h;
+			return w > 0 && h > 0;
+		}
+	}
+	LinkedImageSize measured;
+	measured.path = resolved;
+	rig::image::size(resolved, measured.w, measured.h);
+	if (ecs.hasComponent<LinkedImageSize>(e)) {
+		ecs.getComponent<LinkedImageSize>(e) = measured;
+	} else {
+		ecs.addComponent(e, measured);
+	}
+	w = measured.w;
+	h = measured.h;
+	return w > 0 && h > 0;
+}
+
+} // namespace
+
 float imagePxPerLocal(MEcs& ecs, entt::entity e) {
 	const std::string unit = pageUnitOf(ecs, e);
 	if (unit == "mm") {
@@ -578,7 +617,7 @@ bool imageFrameEffectivePpi(MEcs& ecs, entt::entity e, float& ppi, int* pixelWid
 	const auto& ref = ecs.getComponent<ecs::CAssetRef>(e);
 	int iw = 0;
 	int ih = 0;
-	if (!rig::image::sizeCached(resolvePlacedImagePath(ecs, ref.path), iw, ih)) {
+	if (!linkedImagePixels(ecs, e, ref.path, iw, ih)) {
 		return false;
 	}
 	if (pixelWidth) {
@@ -624,7 +663,7 @@ bool imageContentPlacement(MEcs& ecs, entt::entity e, ecs::ImageContentPlacement
 	const auto& ref = ecs.getComponent<ecs::CAssetRef>(e);
 	int iw = 0;
 	int ih = 0;
-	if (!rig::image::sizeCached(resolvePlacedImagePath(ecs, ref.path), iw, ih)) {
+	if (!linkedImagePixels(ecs, e, ref.path, iw, ih)) {
 		return false;
 	}
 	ecs::CImageFit fit;
@@ -704,6 +743,66 @@ bool isTextFrameEntity(MEcs& ecs, entt::entity e) {
 	return e != entt::null && ecs.registry().valid(e) &&
 		   (ecs.hasComponent<ecs::CTextFrame>(e) ||
 			(ecs.hasComponent<ecs::CText>(e) && ecs.hasComponent<ecs::CRectangle>(e)));
+}
+
+std::vector<entt::entity> collectTextFrameInk(MEcs& ecs, entt::entity frame) {
+	std::vector<entt::entity> out;
+	if (!isTextFrameEntity(ecs, frame)) {
+		return out;
+	}
+	float fx = 0.f, fy = 0.f, fw = 0.f, fh = 0.f;
+	if (!framePageBounds(ecs, frame, fx, fy, fw, fh)) {
+		return out;
+	}
+	const auto page = pageOf(ecs, frame);
+	bool tagged = false;
+	for (auto e : ecs.view<CLayoutBake>()) {
+		if (e == frame || ecs.getComponent<CLayoutBake>(e).frame != frame) {
+			continue;
+		}
+		out.push_back(e);
+		tagged = true;
+	}
+	if (tagged) {
+		return out;
+	}
+	// Legacy compose had no frame tag — associate by footprint on this page.
+	for (auto e : ecs.view<CLayoutBake, ecs::CTransform>()) {
+		if (e == frame || pageOf(ecs, e) != page) {
+			continue;
+		}
+		// Master stamps carry CLayoutBake on the shape itself; skip those.
+		if (ecs.hasComponent<ecs::CRectangle>(e) && ecs.hasComponent<CLayoutMasterItem>(e)) {
+			continue;
+		}
+		const auto& xf = ecs.getComponent<ecs::CTransform>(e);
+		float px = xf.position.x;
+		float py = xf.position.y;
+		const float w = ecs.getComponent<CLayoutBake>(e).width;
+		if (w > 0.f) {
+			px += w * 0.5f;
+		}
+		py += 0.05f;
+		if (px >= fx && px <= fx + fw && py >= fy && py <= fy + fh) {
+			out.push_back(e);
+		}
+	}
+	return out;
+}
+
+void translateTextFrameInk(MEcs& ecs, const std::vector<entt::entity>& ink, float dx, float dy) {
+	if (std::abs(dx) < 1e-12f && std::abs(dy) < 1e-12f) {
+		return;
+	}
+	for (auto e : ink) {
+		if (e == entt::null || !ecs.registry().valid(e) ||
+			!ecs.hasComponent<ecs::CTransform>(e)) {
+			continue;
+		}
+		auto& xf = ecs.getComponent<ecs::CTransform>(e);
+		xf.position.x += dx;
+		xf.position.y += dy;
+	}
 }
 
 bool planTextFrameMerge(MEcs& ecs, std::vector<entt::entity> frames, TextFrameMergePlan& out) {
