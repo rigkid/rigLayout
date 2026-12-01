@@ -2,16 +2,17 @@
 
 #include "ecs/MEcs.h"
 #include "CAssetRef.h"
+#include "CEllipse.h"
 #include "CGuide.h"
 #include "CImageFit.h"
 #include "CLayout.h"
 #include "CProject.h"
-#include "DocumentEnvelope.h"
 #include "CRectangle.h"
 #include "CRelationship.h"
 #include "CStory.h"
 #include "CText.h"
 #include "CTransform.h"
+#include "DocumentEnvelope.h"
 #include "Image.h"
 #include "LayoutLayers.h"
 #include "Rigz.h"
@@ -112,7 +113,30 @@ entt::entity pageOf(MEcs& ecs, entt::entity e) {
 
 bool framePageBounds(MEcs& ecs, entt::entity e, float& x, float& y, float& w, float& h) {
 	if (!ecs.hasComponent<ecs::CRectangle>(e)) {
-		return false;
+		if (!ecs.hasComponent<ecs::CEllipse>(e)) {
+			return false;
+		}
+		const auto& el = ecs.getComponent<ecs::CEllipse>(e);
+		float cx = el.cx;
+		float cy = el.cy;
+		float rx = std::fabs(el.rx);
+		float ry = std::fabs(el.ry);
+		if (ecs.hasComponent<ecs::CTransform>(e)) {
+			const auto& xf = ecs.getComponent<ecs::CTransform>(e);
+			const float ca = std::cos(xf.euler.z);
+			const float sa = std::sin(xf.euler.z);
+			const float lx = el.cx * xf.scale.x;
+			const float ly = el.cy * xf.scale.y;
+			cx = xf.position.x + lx * ca - ly * sa;
+			cy = xf.position.y + lx * sa + ly * ca;
+			rx *= std::fabs(xf.scale.x);
+			ry *= std::fabs(xf.scale.y);
+		}
+		x = cx - rx;
+		y = cy - ry;
+		w = rx * 2.f;
+		h = ry * 2.f;
+		return w > 0.f && h > 0.f;
 	}
 	const auto& rect = ecs.getComponent<ecs::CRectangle>(e);
 	w = rect.width;
@@ -304,13 +328,28 @@ std::vector<PageFillSlot> planSpreadFillSlots(MEcs& ecs, std::vector<std::string
 	sortImagePathsByName(paths);
 	std::vector<PageFillSlot> slots;
 	auto pages = documentPagesSorted(ecs);
-	int idx = std::max(0, firstPageIndex);
+	const auto runs = documentSpreads(ecs);
+	int startRun = 0;
+	if (!pages.empty() && !runs.empty()) {
+		const int idx = std::clamp(firstPageIndex, 0, static_cast<int>(pages.size()) - 1);
+		const auto startPage = pages[static_cast<size_t>(idx)];
+		for (int r = 0; r < static_cast<int>(runs.size()); ++r) {
+			const auto& run = runs[static_cast<size_t>(r)];
+			if (std::find(run.begin(), run.end(), startPage) != run.end()) {
+				startRun = r;
+				break;
+			}
+		}
+	}
 	size_t used = 0;
-	for (; used < paths.size() && idx + 1 < static_cast<int>(pages.size()); idx += 2) {
-		const auto left = pages[static_cast<size_t>(idx)];
-		const auto right = pages[static_cast<size_t>(idx + 1)];
-		if (left == entt::null || right == entt::null || !ecs.hasComponent<ecs::CPage>(left) ||
-			!ecs.hasComponent<ecs::CPage>(right)) {
+	for (int r = startRun; r < static_cast<int>(runs.size()) && used < paths.size(); ++r) {
+		const auto& run = runs[static_cast<size_t>(r)];
+		// Singleton leaves (recto-first page 1) are not a fillable spread.
+		if (run.size() < 2) {
+			continue;
+		}
+		const auto left = run.front();
+		if (left == entt::null || !ecs.hasComponent<ecs::CPage>(left)) {
 			continue;
 		}
 		slots.push_back({left, paths[used]});
@@ -327,30 +366,36 @@ entt::entity createSpreadFillFrame(MEcs& ecs, const PageFillSlot& slot,
 	if (slot.page == entt::null || !ecs.hasComponent<ecs::CPage>(slot.page)) {
 		return entt::null;
 	}
-	auto pages = documentPagesSorted(ecs);
-	int idx = -1;
-	for (int i = 0; i < static_cast<int>(pages.size()); ++i) {
-		if (pages[static_cast<size_t>(i)] == slot.page) {
-			idx = i;
-			break;
-		}
-	}
-	if (idx < 0 || idx + 1 >= static_cast<int>(pages.size())) {
+	auto leaves = spreadPages(ecs, slot.page);
+	if (leaves.size() < 2) {
 		return entt::null;
 	}
-	const auto right = pages[static_cast<size_t>(idx + 1)];
-	if (!ecs.hasComponent<ecs::CPage>(right)) {
+	const auto left = leaves.front();
+	const auto right = leaves.back();
+	if (!ecs.hasComponent<ecs::CPage>(left) || !ecs.hasComponent<ecs::CPage>(right)) {
 		return entt::null;
 	}
-	const auto& L = ecs.getComponent<ecs::CPage>(slot.page);
+	const auto& L = ecs.getComponent<ecs::CPage>(left);
 	const auto& R = ecs.getComponent<ecs::CPage>(right);
-	const float bleedT = std::max(L.bleedTop, R.bleedTop);
-	const float bleedB = std::max(L.bleedBottom, R.bleedBottom);
+	float trimW = 0.f;
+	float maxH = 0.f;
+	float bleedT = 0.f;
+	float bleedB = 0.f;
+	for (auto leaf : leaves) {
+		if (!ecs.hasComponent<ecs::CPage>(leaf)) {
+			continue;
+		}
+		const auto& p = ecs.getComponent<ecs::CPage>(leaf);
+		trimW += p.width;
+		maxH = std::max(maxH, p.height);
+		bleedT = std::max(bleedT, p.bleedTop);
+		bleedB = std::max(bleedB, p.bleedBottom);
+	}
 	const float x = -L.bleedLeft;
 	const float y = -bleedT;
-	const float w = L.width + R.width + L.bleedLeft + R.bleedRight;
-	const float h = std::max(L.height, R.height) + bleedT + bleedB;
-	const auto e = createImageFrame(ecs, slot.page, x, y, w, h, slot.path, documentLayer);
+	const float w = trimW + L.bleedLeft + R.bleedRight;
+	const float h = maxH + bleedT + bleedB;
+	const auto e = createImageFrame(ecs, left, x, y, w, h, slot.path, documentLayer);
 	if (e == entt::null) {
 		return e;
 	}
@@ -391,8 +436,7 @@ std::vector<PageFillSlot> planCoverFillSlots(MEcs& ecs, std::vector<std::string>
 	return slots;
 }
 
-entt::entity createCoverFillFrame(MEcs& ecs, const PageFillSlot& slot,
-								  entt::entity documentLayer) {
+entt::entity createCoverFillFrame(MEcs& ecs, const PageFillSlot& slot, entt::entity documentLayer) {
 	if (slot.page == entt::null || !ecs.hasComponent<ecs::CPage>(slot.page)) {
 		return entt::null;
 	}
@@ -483,27 +527,29 @@ void ensureGutterKeepOutGuides(MEcs& ecs, float keepOutInches) {
 		tagEntity(ecs, guideLayer, "guide");
 	}
 
-	auto pages = documentPagesSorted(ecs);
-	for (int i = 0; i + 1 < static_cast<int>(pages.size()); i += 2) {
-		// Placement pairs match planSpreadFillSlots; also covers recto-first after page 0
-		// when the host walks every consecutive pair from 0.
-		const auto left = pages[static_cast<size_t>(i)];
-		const auto right = pages[static_cast<size_t>(i + 1)];
-		if (!ecs.hasComponent<ecs::CPage>(left) || !ecs.hasComponent<ecs::CPage>(right)) {
+	for (const auto& run : documentSpreads(ecs)) {
+		if (run.size() < 2) {
 			continue;
 		}
-		const auto& L = ecs.getComponent<ecs::CPage>(left);
-		const auto& R = ecs.getComponent<ecs::CPage>(right);
-		const float keepL = inchesToPageUnit(L, keepOutInches);
-		const float keepR = inchesToPageUnit(R, keepOutInches);
-		const float leftPos = L.width - keepL;
-		const float rightPos = keepR;
-		const float tol = 0.01f * std::max(1.f, keepL);
-		if (leftPos > 0.f && !pageHasVerticalGuideAt(ecs, left, leftPos, tol)) {
-			createGuide(ecs, left, true, leftPos, guideLayer);
-		}
-		if (rightPos < R.width && !pageHasVerticalGuideAt(ecs, right, rightPos, tol)) {
-			createGuide(ecs, right, true, rightPos, guideLayer);
+		for (size_t i = 0; i + 1 < run.size(); ++i) {
+			const auto left = run[i];
+			const auto right = run[i + 1];
+			if (!ecs.hasComponent<ecs::CPage>(left) || !ecs.hasComponent<ecs::CPage>(right)) {
+				continue;
+			}
+			const auto& L = ecs.getComponent<ecs::CPage>(left);
+			const auto& R = ecs.getComponent<ecs::CPage>(right);
+			const float keepL = inchesToPageUnit(L, keepOutInches);
+			const float keepR = inchesToPageUnit(R, keepOutInches);
+			const float leftPos = L.width - keepL;
+			const float rightPos = keepR;
+			const float tol = 0.01f * std::max(1.f, keepL);
+			if (leftPos > 0.f && !pageHasVerticalGuideAt(ecs, left, leftPos, tol)) {
+				createGuide(ecs, left, true, leftPos, guideLayer);
+			}
+			if (rightPos < R.width && !pageHasVerticalGuideAt(ecs, right, rightPos, tol)) {
+				createGuide(ecs, right, true, rightPos, guideLayer);
+			}
 		}
 	}
 }
@@ -795,8 +841,7 @@ void translateTextFrameInk(MEcs& ecs, const std::vector<entt::entity>& ink, floa
 		return;
 	}
 	for (auto e : ink) {
-		if (e == entt::null || !ecs.registry().valid(e) ||
-			!ecs.hasComponent<ecs::CTransform>(e)) {
+		if (e == entt::null || !ecs.registry().valid(e) || !ecs.hasComponent<ecs::CTransform>(e)) {
 			continue;
 		}
 		auto& xf = ecs.getComponent<ecs::CTransform>(e);

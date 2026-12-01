@@ -140,6 +140,32 @@ float spreadPageOffsetX(MEcs& ecs, const std::vector<entt::entity>& spread, entt
  */
 bool itemFootprint(MEcs& ecs, entt::entity item, float& x, float& y, float& w, float& h);
 
+/**
+ * @brief True when @p item on @p parent intersects @p target trim+bleed in spread space.
+ * @details Shared by the page reader and PDF emit so a gutter-crossing frame paints on
+ * the same leaves in both walkers.
+ */
+bool itemFootprintCrossesPage(MEcs& ecs, entt::entity item, entt::entity parent,
+							  entt::entity target, const std::vector<entt::entity>& spread);
+
+/**
+ * @brief One entry in a page's paint list: own item or borrowed from a facing neighbour.
+ * @details `shiftX` maps parent-local X onto the target page as `x - shiftX`
+ * (same convention the reader and PDF emitter already share).
+ */
+struct SpreadPaintItem {
+	entt::entity entity{entt::null};
+	entt::entity parent{entt::null};
+	float shiftX = 0.f;
+};
+
+/**
+ * @brief Ordered paint list for @p page: own `pageLayerStack` plus borrowed footprints.
+ * @details Screen and PDF walk this once. Callers still apply host filters (hidden,
+ * omit-by-tag, skip guides when borrowed). `frontFirst` matches `pageLayerStack`.
+ */
+std::vector<SpreadPaintItem> spreadPaintsForPage(MEcs& ecs, entt::entity page, bool frontFirst);
+
 /** @brief Copy object styles onto CDrawStyle (and overprint paints) so page and PDF match. */
 void bakeObjectStyles(MEcs& ecs);
 /** @brief Point a shape at an object style and bake it. False when @p object is not a shape. */
@@ -219,6 +245,14 @@ int deleteDocumentPages(MEcs& ecs, const std::vector<int>& indices);
 entt::entity duplicateDocumentPage(MEcs& ecs, int srcIndex, int destIndex);
 
 /**
+ * @brief Copy one page item onto the same page, in front of the original.
+ * @details Copies geometry, style, text, image link, and layer. Skips master
+ * stamps and composed bakes. The copy is not selected and not in a frame chain.
+ * @return The new entity, or `entt::null` when @p src cannot be copied.
+ */
+entt::entity duplicatePageItem(MEcs& ecs, entt::entity src);
+
+/**
  * @brief Move one document page from @p fromIndex to @p toIndex (0-based).
  */
 void moveDocumentPage(MEcs& ecs, int fromIndex, int toIndex);
@@ -282,16 +316,17 @@ std::vector<PageFillSlot> planPageFillSlots(MEcs& ecs, std::vector<std::string> 
 											int firstPageIndex, int* leftOver);
 
 /**
- * @brief Pair name-sorted @p paths with consecutive page pairs from @p firstPageIndex.
- * @details Each slot's `page` is the left leaf; `createSpreadFillFrame` spans the next
- * document page. @p leftOver receives paths with no pair left.
+ * @brief Pair name-sorted @p paths with `documentSpreads` runs from @p firstPageIndex.
+ * @details Starts at the run that contains that page (recto or verso). Each slot's
+ * `page` is the left leaf of a run of two or more; singleton leaves are skipped.
+ * @p leftOver receives paths with no run left.
  */
 std::vector<PageFillSlot> planSpreadFillSlots(MEcs& ecs, std::vector<std::string> paths,
 											  int firstPageIndex, int* leftOver);
 
 /**
- * @brief Full-bleed image across @p slot.page and the next document page (one spanning frame).
- * @details Parented to the left leaf; covers both trims plus outer bleeds; fit cover.
+ * @brief Full-bleed image across the spread that contains @p slot.page (one spanning frame).
+ * @details Parented to the left leaf; covers every leaf's trim plus outer bleeds; fit cover.
  */
 entt::entity createSpreadFillFrame(MEcs& ecs, const PageFillSlot& slot, entt::entity documentLayer);
 

@@ -11,13 +11,13 @@
 #include "CLine.h"
 #include "CPath.h"
 #include "CProject.h"
-#include "DocumentEnvelope.h"
 #include "CRectangle.h"
 #include "CRelationship.h"
 #include "CStory.h"
 #include "CText.h"
 #include "CTransform.h"
 #include "CTransient.h"
+#include "DocumentEnvelope.h"
 #include "LayoutCompose.h"
 #include "LayoutLayers.h"
 #include "LayoutMeasure.h"
@@ -710,6 +710,69 @@ float spreadPageOffsetX(MEcs& ecs, const std::vector<entt::entity>& spread, entt
 	return 0.f;
 }
 
+bool itemFootprintCrossesPage(MEcs& ecs, entt::entity item, entt::entity parent,
+							  entt::entity target, const std::vector<entt::entity>& spread) {
+	if (parent == target || item == entt::null || !ecs.hasComponent<ecs::CPage>(target)) {
+		return false;
+	}
+	float ix = 0.f, iy = 0.f, iw = 0.f, ih = 0.f;
+	if (!itemFootprint(ecs, item, ix, iy, iw, ih)) {
+		return false;
+	}
+	const auto& sheet = ecs.getComponent<ecs::CPage>(target);
+	const float shift =
+		spreadPageOffsetX(ecs, spread, target) - spreadPageOffsetX(ecs, spread, parent);
+	const float tx0 = ix - shift;
+	const float ty0 = iy;
+	const float a0 = -sheet.bleedLeft;
+	const float a1 = sheet.width + sheet.bleedRight;
+	const float b0 = -sheet.bleedTop;
+	const float b1 = sheet.height + sheet.bleedBottom;
+	return tx0 < a1 && tx0 + iw > a0 && ty0 < b1 && ty0 + ih > b0;
+}
+
+std::vector<SpreadPaintItem> spreadPaintsForPage(MEcs& ecs, entt::entity page, bool frontFirst) {
+	std::vector<SpreadPaintItem> paints;
+	if (page == entt::null || !ecs.registry().valid(page) || !ecs.hasComponent<ecs::CPage>(page)) {
+		return paints;
+	}
+	for (auto e : pageLayerStack(ecs, page, frontFirst)) {
+		paints.push_back({e, page, 0.f});
+	}
+	const auto spread = spreadPages(ecs, page);
+	if (spread.size() < 2) {
+		return paints;
+	}
+	for (auto neighbour : spread) {
+		if (neighbour == page || neighbour == entt::null) {
+			continue;
+		}
+		const float shift =
+			spreadPageOffsetX(ecs, spread, page) - spreadPageOffsetX(ecs, spread, neighbour);
+		for (auto e : pageLayerStack(ecs, neighbour, frontFirst)) {
+			if (!itemFootprintCrossesPage(ecs, e, neighbour, page, spread)) {
+				continue;
+			}
+			paints.push_back({e, neighbour, shift});
+		}
+	}
+	std::sort(paints.begin(), paints.end(),
+			  [&](const SpreadPaintItem& a, const SpreadPaintItem& b) {
+				  const int la = documentLayerOrderOf(ecs, a.entity);
+				  const int lb = documentLayerOrderOf(ecs, b.entity);
+				  if (la != lb) {
+					  return frontFirst ? (la > lb) : (la < lb);
+				  }
+				  const int oa = layerOrder(ecs, a.entity);
+				  const int ob = layerOrder(ecs, b.entity);
+				  if (oa != ob) {
+					  return frontFirst ? (oa > ob) : (oa < ob);
+				  }
+				  return entt::to_integral(a.entity) < entt::to_integral(b.entity);
+			  });
+	return paints;
+}
+
 std::string pageUnitOf(MEcs& ecs, entt::entity e) {
 	entt::entity cur = e;
 	for (int i = 0; i < 8 && cur != entt::null && ecs.registry().valid(cur); ++i) {
@@ -1151,6 +1214,41 @@ void clonePageItems(MEcs& ecs, entt::entity srcPage, entt::entity dstPage) {
 }
 
 } // namespace
+
+entt::entity duplicatePageItem(MEcs& ecs, entt::entity src) {
+	if (src == entt::null || !ecs.registry().valid(src) || isBakeOrStamp(ecs, src)) {
+		return entt::null;
+	}
+	if (!ecs.hasComponent<ecs::CRelationship>(src)) {
+		return entt::null;
+	}
+	const auto parent = ecs.getComponent<ecs::CRelationship>(src).parent;
+	if (parent == entt::null || !ecs.registry().valid(parent) ||
+		!ecs.hasComponent<ecs::CPage>(parent)) {
+		return entt::null;
+	}
+	auto dst = ecs.createEntity(ecs.entityName(src));
+	ecs.addComponent(dst, ecs::CRelationship{parent});
+	copyComp<ecs::CTransform>(ecs, src, dst);
+	copyComp<ecs::CRectangle>(ecs, src, dst);
+	copyComp<ecs::CEllipse>(ecs, src, dst);
+	copyComp<ecs::CLine>(ecs, src, dst);
+	copyComp<ecs::CPath>(ecs, src, dst);
+	copyComp<ecs::CDrawStyle>(ecs, src, dst);
+	copyComp<ecs::CText>(ecs, src, dst);
+	copyComp<ecs::CTextFrame>(ecs, src, dst);
+	copyComp<ecs::CGuide>(ecs, src, dst);
+	copyComp<ecs::CAssetRef>(ecs, src, dst);
+	copyComp<ecs::CImageFit>(ecs, src, dst);
+	copyComp<ecs::CLayerRef>(ecs, src, dst);
+	copyComp<ecs::CLayer>(ecs, src, dst);
+	entt::entity layer = entt::null;
+	if (ecs.hasComponent<ecs::CLayerRef>(dst)) {
+		layer = ecs.getComponent<ecs::CLayerRef>(dst).layer;
+	}
+	bringPageItemToFront(ecs, dst, parent, layer);
+	return dst;
+}
 
 entt::entity insertBlankDocumentPage(MEcs& ecs, int atIndex, const ecs::CPage& shell,
 									 entt::entity appliedMaster) {

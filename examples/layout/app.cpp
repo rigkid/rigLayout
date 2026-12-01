@@ -16,22 +16,14 @@
 #include <imgui_internal.h>
 #include <spdlog/spdlog.h>
 
-#include "ecs/PropertyReflection.h"
-#include "CLayout.h"
-#include "CPage.h"
-#include "CProject.h"
-#include "CRelationship.h"
-#include "CStory.h"
-#include "CText.h"
-#include "CTransform.h"
-#include "LayoutCompose.h"
 #include "core/RigKitEngine.h"
 #include "core/pack/MPack.h"
 #include "core/util/AppPaths.h"
 #include "ecs/MEcs.h"
-#include "packs/rigImGui/src/EntityPick.h"
+#include "ecs/PropertyReflection.h"
 #include "packs/rigColorspace/src/rigColorspace.h"
 #include "packs/rigComponent/src/rigComponent.h"
+#include "packs/rigImGui/src/EntityPick.h"
 #include "packs/rigImGui/src/Mui.h"
 #include "packs/rigImGui/src/rigImGui.h"
 #include "packs/rigLayout/src/rigLayout.h"
@@ -41,6 +33,14 @@
 #include "packs/rigProjectComponent/src/rigProjectComponent.h"
 #include "packs/rigStoryComponent/src/rigStoryComponent.h"
 #include "packs/rigSystems/src/rigSystems.h"
+#include "CLayout.h"
+#include "CPage.h"
+#include "CProject.h"
+#include "CRelationship.h"
+#include "CStory.h"
+#include "CText.h"
+#include "CTransform.h"
+#include "LayoutCompose.h"
 
 namespace fs = std::filesystem;
 
@@ -51,6 +51,112 @@ bool onPage(rigkit::MEcs& ecs, entt::entity e, entt::entity page) {
 		return false;
 	}
 	return ecs.getComponent<rigkit::ecs::CRelationship>(e).parent == page;
+}
+
+bool smokeTypography(rigkit::MEcs& ecs, rigkit::rigLayout& layout) {
+	layout.setDefaultFontPath("Roboto-Regular.ttf");
+
+	auto para = ecs.createEntity("Paragraph");
+	rigkit::ecs::CStoryParagraphStyle ps;
+	ps.name = "Paragraph";
+	ecs.addComponent(para, ps);
+	auto visEnt = ecs.createEntity("layout-Paragraph");
+	rigkit::ecs::CLayoutParagraphStyle vis;
+	vis.name = "Paragraph";
+	vis.storyStyle = para;
+	vis.fontSize = 12.f;
+	vis.leading = 15.f;
+	vis.alignment = 3;
+	vis.lastLineAlignment = 0;
+	vis.wordSpacingMin = 100.f;
+	vis.wordSpacingDesired = 100.f;
+	vis.wordSpacingMax = 100.f;
+	vis.letterSpacingMin = 0.f;
+	vis.letterSpacingMax = 400.f;
+	vis.hyphenate = false;
+	ecs.addComponent(visEnt, vis);
+
+	auto note = ecs.createEntity("Note");
+	rigkit::ecs::CStoryParagraphStyle ns;
+	ns.name = "Note";
+	ecs.addComponent(note, ns);
+	auto noteVis = ecs.createEntity("layout-Note");
+	rigkit::ecs::CLayoutParagraphStyle nv;
+	nv.name = "Note";
+	nv.storyStyle = note;
+	nv.fontSize = 12.f;
+	nv.leading = 15.f;
+	nv.alignment = 0;
+	nv.opticalMargin = true;
+	nv.hyphenate = false;
+	ecs.addComponent(noteVis, nv);
+
+	auto justified = ecs.createEntity("p-justify");
+	{
+		rigkit::ecs::CStoryParagraph p;
+		p.style = para;
+		std::string words;
+		for (int i = 0; i < 16; ++i) {
+			if (i) {
+				words += ' ';
+			}
+			words += "to";
+		}
+		p.runs.push_back({words, entt::null});
+		ecs.addComponent(justified, p);
+	}
+	auto quoted = ecs.createEntity("p-quote");
+	{
+		rigkit::ecs::CStoryParagraph p;
+		p.style = note;
+		p.runs.push_back({"\"Hello.\"", entt::null});
+		ecs.addComponent(quoted, p);
+	}
+
+	auto page = ecs.createEntity("page-typo");
+	rigkit::ecs::CPage sheet;
+	sheet.index = 0;
+	sheet.unit = "in";
+	sheet.width = 2.2f;
+	sheet.height = 4.f;
+	sheet.marginTop = sheet.marginRight = sheet.marginBottom = sheet.marginLeft = 0.4f;
+	ecs.addComponent(page, sheet);
+
+	auto flow = ecs.createEntity("flow-typo");
+	rigkit::ecs::CStoryFlow f;
+	f.blocks = {justified, quoted};
+	ecs.addComponent(flow, f);
+	ecs.addComponent(flow, rigkit::ecs::CRelationship{page});
+
+	if (layout.compose() < 2) {
+		spdlog::error("folio --smoke-layout: typography fixture placed nothing");
+		return false;
+	}
+	bool tracked = false;
+	bool hung = false;
+	for (auto e : ecs.view<rigkit::ecs::CText>()) {
+		const auto& t = ecs.getComponent<rigkit::ecs::CText>(e);
+		if (t.tracking > 10.f) {
+			tracked = true;
+		}
+		if (!t.text.empty() && t.text.front() == '"' &&
+			ecs.hasComponent<rigkit::ecs::CTransform>(e)) {
+			const float x = ecs.getComponent<rigkit::ecs::CTransform>(e).position.x;
+			if (x < sheet.marginLeft - 0.005f) {
+				hung = true;
+			}
+		}
+	}
+	if (!tracked) {
+		spdlog::error("folio --smoke-layout: justify letter-spacing did not set tracking");
+		return false;
+	}
+	if (!hung) {
+		spdlog::error("folio --smoke-layout: optical margin did not hang the opening quote");
+		return false;
+	}
+	spdlog::info("folio --smoke-layout: letter-spacing and optical margin ok");
+	return true;
 }
 
 entt::entity pageEntity(rigkit::MEcs& ecs, int index) {
@@ -150,6 +256,13 @@ void LayoutApp::buildFolio() {
 		return;
 	}
 
+	if (m_smoke) {
+		if (!smokeTypography(*ecs, *layout)) {
+			std::exit(1);
+		}
+		ecs->clear();
+	}
+
 	auto project = ecs->createEntity("project");
 	rigkit::ecs::CProject meta;
 	meta.title = "Folio";
@@ -196,30 +309,29 @@ void LayoutApp::buildFolio() {
 
 	std::vector<entt::entity> blocks;
 	blocks.push_back(makePara("p-title", title, {{"Folio"}}));
-	blocks.push_back(makePara(
-		"p-lede", para,
-		{{"rigLayout maps a semantic story onto pages. This window is the composed sheet: "
-		  "styles become measure, wrap, and placed "},
-		 {"CText", bold},
-		 {" on "},
-		 {"CPage", bold},
-		 {". Relay is a host. The pack is the bake."}}));
-	blocks.push_back(makePara(
-		"p-measure", heading, {{"Measure, then place"}}));
+	blocks.push_back(
+		makePara("p-lede", para,
+				 {{"rigLayout maps a semantic story onto pages. This window is the composed sheet: "
+				   "styles become measure, wrap, and placed "},
+				  {"CText", bold},
+				  {" on "},
+				  {"CPage", bold},
+				  {". Relay is a host. The pack is the bake."}}));
+	blocks.push_back(makePara("p-measure", heading, {{"Measure, then place"}}));
 	blocks.push_back(makePara(
 		"p-body1", para,
 		{{"Compose does not guess an average character. It measures the same FreeType and "
 		  "HarfBuzz face the PDF will embed, so a four-inch column wraps on real advances. "
 		  "First-line indent, alignment, and overflow pages are host fulfillment on top of "
 		  "that bake - not a new schema."}}));
-	blocks.push_back(makePara(
-		"p-body2", para,
-		{{"A paragraph can carry more than one run. This sentence has "},
-		 {"italic", italic},
-		 {" for emphasis and "},
-		 {"bold", bold},
-		 {" for the type names. Character styles stay on the story; the layout "
-		  "stylesheet dresses the face, size, and colour."}}));
+	blocks.push_back(
+		makePara("p-body2", para,
+				 {{"A paragraph can carry more than one run. This sentence has "},
+				  {"italic", italic},
+				  {" for emphasis and "},
+				  {"bold", bold},
+				  {" for the type names. Character styles stay on the story; the layout "
+				   "stylesheet dresses the face, size, and colour."}}));
 	blocks.push_back(makePara(
 		"p-body3", para,
 		{{"When the story no longer fits the first sheet, compose clones a page and "
@@ -228,45 +340,40 @@ void LayoutApp::buildFolio() {
 		  "and text."}}));
 	blocks.push_back(makePara("p-table-h", heading, {{"Trade sizes"}}));
 
-	auto cell = [&](const char* id, const char* text) {
-		return makePara(id, para, {{text}});
-	};
+	auto cell = [&](const char* id, const char* text) { return makePara(id, para, {{text}}); };
 	auto table = ecs->createEntity("table");
 	rigkit::ecs::CStoryTable t;
 	t.columnCount = 3;
 	t.headerRowCount = 1;
-	t.cells = {{0, 0, 1, 1, {cell("th0", "Name")}},
-			   {1, 0, 1, 1, {cell("th1", "Page")}},
-			   {2, 0, 1, 1, {cell("th2", "Type")}},
-			   {0, 1, 1, 1, {cell("td0", "Trade")}},
-			   {1, 1, 1, 1, {cell("td1", "5.5 x 8.5 in")}},
-			   {2, 1, 1, 1, {cell("td2", "10 / 13")}},
-			   {0, 2, 1, 1, {cell("td3", "A5")}},
-			   {1, 2, 1, 1, {cell("td4", "148 x 210 mm")}},
-			   {2, 2, 1, 1, {cell("td5", "10 / 13")}}};
+	t.cells = {
+		{0, 0, 1, 1, {cell("th0", "Name")}},		 {1, 0, 1, 1, {cell("th1", "Page")}},
+		{2, 0, 1, 1, {cell("th2", "Type")}},		 {0, 1, 1, 1, {cell("td0", "Trade")}},
+		{1, 1, 1, 1, {cell("td1", "5.5 x 8.5 in")}}, {2, 1, 1, 1, {cell("td2", "10 / 13")}},
+		{0, 2, 1, 1, {cell("td3", "A5")}},			 {1, 2, 1, 1, {cell("td4", "148 x 210 mm")}},
+		{2, 2, 1, 1, {cell("td5", "10 / 13")}}};
 	ecs->addComponent(table, t);
 	blocks.push_back(table);
 
-	blocks.push_back(makePara(
-		"p-close", para,
-		{{"Export is a leaf. rigPdf walks the placed runs and writes a PDF. Open "
-		  "data/export/folio.pdf next to this preview - the wrap should match."}}));
+	blocks.push_back(
+		makePara("p-close", para,
+				 {{"Export is a leaf. rigPdf walks the placed runs and writes a PDF. Open "
+				   "data/export/folio.pdf next to this preview - the wrap should match."}}));
 	blocks.push_back(makePara("p-fold", heading, {{"After the fold"}}));
 	blocks.push_back(makePara(
 		"p-body4", para,
 		{{"This paragraph is here so the story leaves the first sheet. Compose clones "
-		"the page, keeps the flow, and places the next runs on page two. Use the "
+		  "the page, keeps the flow, and places the next runs on page two. Use the "
 		  "status-bar arrows, Left/Right, or the bracket keys. The PDF has the same pages."}}));
-	blocks.push_back(makePara(
-		"p-body5", para,
-		{{"Hosts can after-touch the placed type. Relay is one such host. This "
-		  "example only shows the bake: semantic story in, measured runs out, PDF as "
-		  "the leaf. Nothing here invents a new document schema."}}));
-	blocks.push_back(makePara(
-		"p-body6", para,
-		{{"If you are packing this for a pin, run --smoke-layout in CI. It checks that "
-		  "compose produced enough runs, that folio.pdf exists, and that the file "
-		  "starts with %PDF. The window is optional. The bake is the product."}}));
+	blocks.push_back(
+		makePara("p-body5", para,
+				 {{"Hosts can after-touch the placed type. Relay is one such host. This "
+				   "example only shows the bake: semantic story in, measured runs out, PDF as "
+				   "the leaf. Nothing here invents a new document schema."}}));
+	blocks.push_back(
+		makePara("p-body6", para,
+				 {{"If you are packing this for a pin, run --smoke-layout in CI. It checks that "
+				   "compose produced enough runs, that folio.pdf exists, and that the file "
+				   "starts with %PDF. The window is optional. The bake is the product."}}));
 
 	auto page = ecs->createEntity("page-0");
 	rigkit::ecs::CPage sheet;
@@ -325,12 +432,11 @@ void LayoutApp::wireHostUi() {
 	mui->uiPrefs().rulerUnit = static_cast<int>(rigkit::RulerUnit::In);
 	mui->setRulersVisible(true);
 	mui->setHandles2DVisible(true);
-	mui->setAboutIntro(
-		"folio - rigLayout pack example.\n"
-		"Wheel zoom, middle / Alt / Space-drag pan, Ctrl+0 fit.\n"
-		"Status-bar arrows, Left/Right, or [ ] change page.\n"
-		"Tools: Select V, Move W, Rotate E, Scale R. Edit Undo/Redo is live.\n"
-		"PDF is written to data/export/folio.pdf.");
+	mui->setAboutIntro("folio - rigLayout pack example.\n"
+					   "Wheel zoom, middle / Alt / Space-drag pan, Ctrl+0 fit.\n"
+					   "Status-bar arrows, Left/Right, or [ ] change page.\n"
+					   "Tools: Select V, Move W, Rotate E, Scale R. Edit Undo/Redo is live.\n"
+					   "PDF is written to data/export/folio.pdf.");
 	mui->setGizmoDrawer([this](float x, float y, float w, float h, rigkit::IMui::GizmoOp) {
 		if (auto* uiNow = m_engine ? m_engine->getUiManager() : nullptr) {
 			if (auto* muiNow = dynamic_cast<rigkit::Mui*>(uiNow)) {
@@ -342,10 +448,7 @@ void LayoutApp::wireHostUi() {
 		drawSpread(x, y, w, h);
 	});
 	mui->statusBar().setLeft(std::to_string(m_placed) + " runs");
-	mui->statusBar().setSlot({"page",
-							  {},
-							  176.f,
-							  [this] {
+	mui->statusBar().setSlot({"page", {}, 176.f, [this] {
 								  const int n = pageCount();
 								  ImGui::BeginDisabled(m_page <= 0);
 								  if (ImGui::SmallButton("<##folioPagePrev")) {
@@ -492,7 +595,8 @@ void LayoutApp::handlePick(rigkit::MEcs& ecs, entt::entity page, float strip) {
 void LayoutApp::drawSpread(float holeX, float holeY, float holeW, float holeH) {
 	if (!m_smoke) {
 		if (!ImGui::GetIO().WantCaptureKeyboard) {
-			if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || ImGui::IsKeyPressed(ImGuiKey_LeftBracket)) {
+			if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) ||
+				ImGui::IsKeyPressed(ImGuiKey_LeftBracket)) {
 				showPage(m_page - 1);
 			}
 			if (ImGui::IsKeyPressed(ImGuiKey_RightArrow) ||
@@ -516,12 +620,11 @@ void LayoutApp::drawSpread(float holeX, float holeY, float holeW, float holeH) {
 	const auto& sheet = ecs->getComponent<rigkit::ecs::CPage>(page);
 	const float pageW = std::max(0.1f, sheet.width);
 	const float pageH = std::max(0.1f, sheet.height);
-	const float dpi =
-		(m_engine && m_engine->getUiManager())
-			? (dynamic_cast<rigkit::Mui*>(m_engine->getUiManager())
-				   ? dynamic_cast<rigkit::Mui*>(m_engine->getUiManager())->dpiScale()
-				   : 1.f)
-			: 1.f;
+	const float dpi = (m_engine && m_engine->getUiManager())
+						  ? (dynamic_cast<rigkit::Mui*>(m_engine->getUiManager())
+								 ? dynamic_cast<rigkit::Mui*>(m_engine->getUiManager())->dpiScale()
+								 : 1.f)
+						  : 1.f;
 	const bool rulersOn = [&]() {
 		auto* ui = m_engine->getUiManager();
 		auto* mui = ui ? dynamic_cast<rigkit::Mui*>(ui) : nullptr;
@@ -557,8 +660,8 @@ void LayoutApp::drawSpread(float holeX, float holeY, float holeW, float holeH) {
 	dl->PushClipRect(ImVec2(holeX, holeY), ImVec2(holeX + holeW, holeY + holeH), true);
 	dl->AddRectFilled(ImVec2(paperX, paperY), ImVec2(paperX + pw, paperY + ph),
 					  IM_COL32(247, 245, 237, 255));
-	dl->AddRect(ImVec2(paperX, paperY), ImVec2(paperX + pw, paperY + ph),
-				IM_COL32(40, 42, 48, 180), 0.f, 0, 1.2f);
+	dl->AddRect(ImVec2(paperX, paperY), ImVec2(paperX + pw, paperY + ph), IM_COL32(40, 42, 48, 180),
+				0.f, 0, 1.2f);
 
 	for (auto e : ecs->view<rigkit::ecs::CText, rigkit::ecs::CTransform>()) {
 		if (!onPage(*ecs, e, page)) {

@@ -35,8 +35,8 @@ struct LayoutPendingRefs {
 	std::vector<PendingRef> refs;
 };
 
-entt::entity parseEntityRef(entt::registry& reg, entt::entity owner, const std::string& field, const std::string& id,
-							size_t index = 0) {
+entt::entity parseEntityRef(entt::registry& reg, entt::entity owner, const std::string& field,
+							const std::string& id, size_t index = 0) {
 	if (id.empty()) {
 		return entt::null;
 	}
@@ -57,7 +57,7 @@ bool serializeMaster(entt::registry& reg, entt::entity e, ordered_json& j) {
 		return false;
 	}
 	const int side = reg.get<ecs::CLayoutMaster>(e).side;
-	static const char* const kSide[] = {"left",  "right", "single", "back",
+	static const char* const kSide[] = {"left",	 "right", "single", "back",
 										"spine", "front", "flap",	"bind"};
 	if (side >= 0 && side < 8) {
 		j["side"] = kSide[side];
@@ -207,6 +207,9 @@ bool serializeParagraphStyle(entt::registry& reg, entt::entity e, ordered_json& 
 	if (s.letterSpacingMax != 0.f) {
 		j["letterSpacingMax"] = s.letterSpacingMax;
 	}
+	if (s.opticalMargin) {
+		j["opticalMargin"] = true;
+	}
 	if (s.lastLineAlignment != 0) {
 		static const char* const kAlign[] = {"left", "center", "right", "justify"};
 		if (s.lastLineAlignment >= 0 && s.lastLineAlignment < 4) {
@@ -295,6 +298,7 @@ bool deserializeParagraphStyle(entt::registry& reg, entt::entity e, const ordere
 	s.wordSpacingMax = j.value("wordSpacingMax", s.wordSpacingMax);
 	s.letterSpacingMin = j.value("letterSpacingMin", s.letterSpacingMin);
 	s.letterSpacingMax = j.value("letterSpacingMax", s.letterSpacingMax);
+	s.opticalMargin = j.value("opticalMargin", s.opticalMargin);
 	s.keepFirstLines = j.value("keepFirstLines", s.keepFirstLines);
 	s.keepLastLines = j.value("keepLastLines", s.keepLastLines);
 	s.keepLastWords = j.value("keepLastWords", s.keepLastWords);
@@ -329,9 +333,9 @@ bool deserializeParagraphStyle(entt::registry& reg, entt::entity e, const ordere
 				continue;
 			}
 			if (rule.contains("characterStyle") && rule["characterStyle"].is_string()) {
-				r.style = parseEntityRef(reg, e, "grepStyle",
-										 rule["characterStyle"].get<std::string>(),
-										 s.grepRules.size());
+				r.style =
+					parseEntityRef(reg, e, "grepStyle", rule["characterStyle"].get<std::string>(),
+								   s.grepRules.size());
 			}
 			s.grepRules.push_back(std::move(r));
 		}
@@ -693,7 +697,8 @@ bool deserializeTableStyle(entt::registry& reg, entt::entity e, const ordered_js
 		s.headerFill = parseEntityRef(reg, e, "headerFill", j["headerFill"].get<std::string>());
 	}
 	if (j.contains("rowStripeFill") && j["rowStripeFill"].is_string()) {
-		s.rowStripeFill = parseEntityRef(reg, e, "rowStripeFill", j["rowStripeFill"].get<std::string>());
+		s.rowStripeFill =
+			parseEntityRef(reg, e, "rowStripeFill", j["rowStripeFill"].get<std::string>());
 	}
 	if (j.contains("cellInk") && j["cellInk"].is_string()) {
 		s.cellInk = parseEntityRef(reg, e, "cellInk", j["cellInk"].get<std::string>());
@@ -976,6 +981,9 @@ bool serializeBookPublication(entt::registry& reg, entt::entity e, ordered_json&
 	if (p.productForm >= 0 && p.productForm < 5) {
 		j["productForm"] = kForm[p.productForm];
 	}
+	if (p.signature > 0) {
+		j["signature"] = p.signature;
+	}
 	return !j.empty();
 }
 
@@ -994,6 +1002,7 @@ bool deserializeBookPublication(entt::registry& reg, entt::entity e, const order
 	} else {
 		p.productForm = 1;
 	}
+	p.signature = j.value("signature", 0u);
 	reg.emplace_or_replace<ecs::CBookPublication>(e, std::move(p));
 	return true;
 }
@@ -1058,17 +1067,18 @@ bool deserializeCoverDocument(entt::registry& reg, entt::entity e, const ordered
 
 } // namespace
 
-void clearPendingRefs(entt::registry& reg) { reg.ctx().erase<LayoutPendingRefs>(); }
+void clearPendingRefs(entt::registry& reg) {
+	reg.ctx().erase<LayoutPendingRefs>();
+}
 
 void registerSerializers(project::ComponentSerializerRegistry& registry) {
 	addSerializer<ecs::CLayoutMaster>(registry, "LayoutMaster", "rig.layout.master",
 									  serializeMaster, deserializeMaster);
 	// remapViaEntityIdMap walks every layout component in one pass, so it hangs
 	// off exactly one codec - a second registration would remap ids twice.
-	addSerializer<ecs::CLayoutAppliedMaster>(registry, "LayoutAppliedMaster",
-											 "rig.layout.applied_master", serializeAppliedMaster,
-											 deserializeAppliedMaster, remapViaEntityIdMap, {},
-											 resolveContractRefs, clearPendingRefs);
+	addSerializer<ecs::CLayoutAppliedMaster>(
+		registry, "LayoutAppliedMaster", "rig.layout.applied_master", serializeAppliedMaster,
+		deserializeAppliedMaster, remapViaEntityIdMap, {}, resolveContractRefs, clearPendingRefs);
 	addSerializer<ecs::CLayoutFacing>(registry, "LayoutFacing", "rig.layout.facing",
 									  serializeFacing, deserializeFacing);
 	addSerializer<ecs::CLayoutChrome>(registry, "LayoutChrome", "rig.layout.chrome",
@@ -1099,8 +1109,8 @@ void registerSerializers(project::ComponentSerializerRegistry& registry) {
 		registry, "LayoutAppliedObjectStyle", "rig.layout.applied_object_style",
 		serializeAppliedObjectStyle, deserializeAppliedObjectStyle);
 	addSerializer<ecs::CLink>(registry, "Link", "rig.layout.link", serializeLink, deserializeLink);
-	addSerializer<ecs::CBookBinding>(registry, "BookBinding", "rig.book.binding", serializeBookBinding,
-									 deserializeBookBinding);
+	addSerializer<ecs::CBookBinding>(registry, "BookBinding", "rig.book.binding",
+									 serializeBookBinding, deserializeBookBinding);
 	addSerializer<ecs::CBookPublication>(registry, "BookPublication", "rig.book.publication",
 										 serializeBookPublication, deserializeBookPublication);
 	addSerializer<ecs::CCoverDocument>(registry, "CoverDocument", "rig.book.cover",

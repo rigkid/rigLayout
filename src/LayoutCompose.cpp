@@ -13,12 +13,12 @@
 #include "CLine.h"
 #include "CPage.h"
 #include "CProject.h"
-#include "DocumentEnvelope.h"
 #include "CRectangle.h"
 #include "CRelationship.h"
 #include "CStory.h"
 #include "CText.h"
 #include "CTransform.h"
+#include "DocumentEnvelope.h"
 #include "LayoutLayers.h"
 
 #include <algorithm>
@@ -45,6 +45,96 @@ std::string lower(std::string s) {
 	return s;
 }
 
+size_t utf8NextAt(const std::string& s, size_t i) {
+	if (i >= s.size()) {
+		return s.size();
+	}
+	const unsigned char c = static_cast<unsigned char>(s[i]);
+	size_t n = 1;
+	if ((c & 0xE0) == 0xC0 && i + 1 < s.size()) {
+		n = 2;
+	} else if ((c & 0xF0) == 0xE0 && i + 2 < s.size()) {
+		n = 3;
+	} else if ((c & 0xF8) == 0xF0 && i + 3 < s.size()) {
+		n = 4;
+	}
+	return std::min(s.size(), i + n);
+}
+
+int utf8Glyphs(const std::string& s) {
+	int n = 0;
+	for (size_t i = 0; i < s.size(); i = utf8NextAt(s, i)) {
+		++n;
+	}
+	return n;
+}
+
+uint32_t utf8CpAt(const std::string& s, size_t i, size_t& next) {
+	next = utf8NextAt(s, i);
+	if (i >= s.size() || next <= i) {
+		return 0;
+	}
+	const unsigned char c = static_cast<unsigned char>(s[i]);
+	if (next == i + 1) {
+		return c;
+	}
+	uint32_t cp = c & ((next - i) == 2 ? 0x1Fu : (next - i) == 3 ? 0x0Fu : 0x07u);
+	for (size_t k = i + 1; k < next; ++k) {
+		cp = (cp << 6) | (static_cast<unsigned char>(s[k]) & 0x3Fu);
+	}
+	return cp;
+}
+
+/// Fraction of a glyph's advance that hangs outside the measure (opening edge).
+float hangOpenFactor(uint32_t cp) {
+	switch (cp) {
+	case '"':
+	case '\'':
+	case 0x2018:
+	case 0x201C:
+	case 0x00AB:
+	case 0x2039:
+		return 0.8f;
+	case '(':
+	case '[':
+	case '{':
+		return 0.4f;
+	default:
+		return 0.f;
+	}
+}
+
+/// Fraction of a glyph's advance that hangs outside the measure (closing edge).
+float hangCloseFactor(uint32_t cp) {
+	switch (cp) {
+	case '"':
+	case '\'':
+	case 0x2019:
+	case 0x201D:
+	case 0x00BB:
+	case 0x203A:
+		return 0.8f;
+	case ')':
+	case ']':
+	case '}':
+		return 0.4f;
+	case '.':
+	case ',':
+	case '-':
+	case 0x2013:
+	case 0x2014:
+		return 0.7f;
+	case ';':
+	case ':':
+		return 0.5f;
+	case '!':
+	case '?':
+		return 0.2f;
+	default:
+		return 0.f;
+	}
+}
+
 /// State one compose / master-stamp call threads through every place helper.
 /// Lives on the caller's stack; nothing survives the call.
 struct ComposeContext {
@@ -59,10 +149,13 @@ struct ComposeContext {
 	entt::entity boldItalicFont{entt::null};
 
 	entt::entity bakeLayer{entt::null};
-	int bakeOrder = -1; ///< >= 0: inherit the frame's CLayer.order (InDesign z)
+	int bakeOrder = -1;					///< >= 0: inherit the frame's CLayer.order (InDesign z)
 	entt::entity bakeFrame{entt::null}; ///< active text frame for CLayoutBake::frame
 	int tableColumn = -1;
 	int tableRow = -1;
+	/// Table cells ask the paragraph breaker for line strings and place nothing.
+	bool captureLines = false;
+	std::vector<std::string>* captured = nullptr;
 };
 
 int nextLayerOrder(MEcs& ecs, entt::entity page) {
@@ -147,6 +240,7 @@ void applyParagraphVisual(ecs::CLayoutParagraphStyle& out, const ecs::CLayoutPar
 	out.wordSpacingMax = s.wordSpacingMax;
 	out.letterSpacingMin = s.letterSpacingMin;
 	out.letterSpacingMax = s.letterSpacingMax;
+	out.opticalMargin = s.opticalMargin;
 	out.lastLineAlignment = s.lastLineAlignment;
 	out.keepFirstLines = s.keepFirstLines;
 	out.keepLastLines = s.keepLastLines;
@@ -370,12 +464,17 @@ entt::entity placeText(MEcs& ecs, ComposeContext& cx, entt::entity page, float x
 					   const std::string& text, const ecs::CLayoutParagraphStyle& style,
 					   float fontSizePage, entt::entity defaultFont, TextMeasure* measure,
 					   entt::entity charStyle = entt::null, entt::entity storyBlock = entt::null,
-					   const Pose2& pose = Pose2{}) {
+					   const Pose2& pose = Pose2{}, float justifyTracking = 0.f) {
 	auto e = ecs.createEntity("bake-text");
 	ecs::CText t;
 	t.text = text;
 	// Page units - rigPdf multiplies by unit to pt (same convention as path geometry).
 	dressText(ecs, cx, t, style, fontSizePage, defaultFont, charStyle);
+	// Justification letterspace, on top of the style's tracking. PDF outline
+	// emit already honours CText::tracking.
+	if (justifyTracking != 0.f) {
+		t.tracking += justifyTracking;
+	}
 	CLayoutBake bake;
 	bake.storyBlock = storyBlock;
 	bake.frame = cx.bakeFrame;
@@ -1211,6 +1310,10 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 		float hyphenW = 0.f;
 		bool newline = false; ///< hard line break marker
 		bool tab = false;	  ///< jump to the next paragraph tab stop
+		int glyphs = 0;
+		float em = 0.f;
+		float hangL = 0.f; ///< opening punctuation that may sit outside the measure
+		float hangR = 0.f;
 	};
 	std::vector<Atom> atoms;
 	auto pushWord = [&](const std::string& w, entt::entity style) {
@@ -1303,11 +1406,56 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 		}
 		pushWord(cur, run.style);
 	}
-	for (auto& a : atoms) {
-		if (a.newline || a.tab) {
-			continue;
+	std::unordered_map<entt::entity, float> emCache;
+	auto emFor = [&](entt::entity style) {
+		const auto found = emCache.find(style);
+		if (found != emCache.end()) {
+			return found->second;
+		}
+		ecs::CText probe;
+		probe.text = "n";
+		dressText(ecs, cx, probe, vis, sizeLocal, defaultFont, style);
+		emCache.emplace(style, probe.fontSize);
+		return probe.fontSize;
+	};
+	auto measureAtom = [&](Atom& a) {
+		if (a.newline || a.tab || a.text.empty()) {
+			return;
 		}
 		a.width = measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont, a.style, a.text);
+		a.glyphs = utf8Glyphs(a.text);
+		a.em = emFor(a.style);
+		a.hangL = 0.f;
+		a.hangR = 0.f;
+		if (!vis.opticalMargin || a.glyphs <= 0) {
+			return;
+		}
+		size_t next = 0;
+		const uint32_t first = utf8CpAt(a.text, 0, next);
+		size_t lastAt = 0;
+		for (size_t i = 0; i < a.text.size();) {
+			lastAt = i;
+			const size_t n = utf8NextAt(a.text, i);
+			if (n <= i) {
+				break;
+			}
+			i = n;
+		}
+		size_t ln = 0;
+		const uint32_t last = utf8CpAt(a.text, lastAt, ln);
+		const float open = hangOpenFactor(first);
+		const float close = hangCloseFactor(last);
+		if (open > 0.f) {
+			a.hangL = open * measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont, a.style,
+										  a.text.substr(0, utf8NextAt(a.text, 0)));
+		}
+		if (close > 0.f) {
+			a.hangR = close * measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont, a.style,
+										   a.text.substr(lastAt));
+		}
+	};
+	for (auto& a : atoms) {
+		measureAtom(a);
 		if (a.hyphenAtBreak) {
 			a.hyphenW = measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont, a.style, "-");
 		}
@@ -1335,8 +1483,7 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 				Atom n;
 				n.text = parts[p];
 				n.style = src.style;
-				n.width =
-					measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont, src.style, n.text);
+				measureAtom(n);
 				const bool last = (p + 1 == parts.size());
 				n.spaceAfter = last ? src.spaceAfter : false;
 				n.breakAfter = true;
@@ -1386,6 +1533,10 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 		entt::entity style{entt::null};
 		float width = 0.f;
 		bool tab = false;
+		int glyphs = 0;
+		float em = 0.f;
+		float hangL = 0.f;
+		float hangR = 0.f;
 	};
 
 	auto tabStep = [&]() { return ctx.spec.unit == "mm" ? 12.7f : 0.5f; };
@@ -1436,6 +1587,23 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 		if (line.empty()) {
 			return;
 		}
+		if (cx.captureLines && cx.captured) {
+			std::string s;
+			for (const auto& it : line) {
+				if (it.tab || it.text.empty()) {
+					continue;
+				}
+				if (!s.empty()) {
+					s += ' ';
+				}
+				s += it.text;
+			}
+			cx.captured->push_back(s.empty() ? std::string(" ") : std::move(s));
+			ctx.cursorY += leadLocal;
+			line.clear();
+			firstLine = false;
+			return;
+		}
 		// A fixed layout's first line sits by its ascent, not its leading: a short
 		// frame still shows a line whose leading is taller than the frame.
 		// Ink still has to stay inside: descenders (~0.28em) hang below the baseline.
@@ -1480,6 +1648,7 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 		const float used = lineWidth();
 		float x = ctx.cursorX + indent;
 		float extraGap = 0.f;
+		float letterTrack = 0.f;
 		const int align = lastOfPara ? vis.lastLineAlignment : vis.alignment;
 		const bool justify = (lastOfPara ? (vis.lastLineAlignment == 3) : (vis.alignment == 3));
 		const float desiredSpace = spaceW * (vis.wordSpacingDesired / 100.f);
@@ -1488,16 +1657,93 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 		const float usedDesired =
 			used - spaceW * static_cast<float>(line.size() > 0 ? line.size() - 1 : 0) +
 			desiredSpace * static_cast<float>(line.size() > 0 ? line.size() - 1 : 0);
-		if (align == 1 && !justify) {
-			x += (avail - used) * 0.5f;
-		} else if (align == 2 && !justify) {
-			x += avail - used;
-		} else if (justify && line.size() > 1) {
-			const float extra = avail - usedDesired;
-			float space = desiredSpace + extra / static_cast<float>(line.size() - 1);
-			space = std::clamp(space, minSpace, maxSpace);
-			extraGap = space - spaceW;
+		bool hasTab = false;
+		for (const auto& it : line) {
+			if (it.tab) {
+				hasTab = true;
+				break;
+			}
 		}
+		float hangL = 0.f;
+		float hangR = 0.f;
+		if (vis.opticalMargin) {
+			for (const auto& it : line) {
+				if (!it.tab) {
+					hangL = it.hangL;
+					break;
+				}
+			}
+			for (size_t i = line.size(); i-- > 0;) {
+				if (!line[i].tab) {
+					hangR = line[i].hangR;
+					break;
+				}
+			}
+		}
+		const bool meetLeft = align != 2;
+		const bool meetRight = justify || align == 1 || align == 2 || used >= avail - 1e-3f;
+		if (!meetLeft) {
+			hangL = 0.f;
+		}
+		if (!meetRight) {
+			hangR = 0.f;
+		}
+		if (!justify) {
+			if (align == 1) {
+				const float body = std::max(0.f, used - hangL - hangR);
+				x += (avail - body) * 0.5f - hangL;
+			} else if (align == 2) {
+				x += avail - used + hangR;
+			} else {
+				x -= hangL;
+			}
+		} else {
+			x -= hangL;
+			if (!hasTab) {
+				const int wordGaps = line.size() > 1 ? static_cast<int>(line.size()) - 1 : 0;
+				const float extra = avail - usedDesired + hangL + hangR;
+				float wordUse = 0.f;
+				if (wordGaps > 0 && std::fabs(extra) > 1e-6f) {
+					if (extra > 0.f) {
+						const float room =
+							std::max(0.f, maxSpace - desiredSpace) * static_cast<float>(wordGaps);
+						wordUse = std::min(extra, room);
+					} else {
+						const float room =
+							std::max(0.f, desiredSpace - minSpace) * static_cast<float>(wordGaps);
+						wordUse = -std::min(-extra, room);
+					}
+				}
+				if (wordGaps > 0) {
+					extraGap = (desiredSpace + wordUse / static_cast<float>(wordGaps)) - spaceW;
+				}
+				const float remain = extra - wordUse;
+				float gapEm = 0.f;
+				for (const auto& it : line) {
+					if (it.tab || it.glyphs < 2) {
+						continue;
+					}
+					gapEm += static_cast<float>(it.glyphs - 1) * it.em;
+				}
+				const float letterLo = std::min(vis.letterSpacingMin, vis.letterSpacingMax);
+				const float letterHi = std::max(vis.letterSpacingMin, vis.letterSpacingMax);
+				if (gapEm > 1e-6f && std::fabs(remain) > 1e-5f) {
+					float t = remain * 1000.f / gapEm;
+					if (t > 0.f) {
+						t = std::min(t, std::max(0.f, letterHi));
+					} else {
+						t = std::max(t, std::min(0.f, letterLo));
+					}
+					letterTrack = t;
+				}
+			}
+		}
+		auto letterPad = [&](const LineItem& it) {
+			if (letterTrack == 0.f || it.tab || it.glyphs < 2) {
+				return 0.f;
+			}
+			return static_cast<float>(it.glyphs - 1) * it.em * (letterTrack / 1000.f);
+		};
 		if (!vis.baselineGridFirstLineOnly || firstLine) {
 			snapCursorToBaseline(ctx, vis);
 		}
@@ -1507,15 +1753,8 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 					  measure, entt::null, storyBlock, ctx.pose);
 			++placed;
 		}
-		bool hasTab = false;
-		for (const auto& it : line) {
-			if (it.tab) {
-				hasTab = true;
-				break;
-			}
-		}
 		if (hasTab) {
-			float x = ctx.cursorX + indent;
+			float x = ctx.cursorX + indent - hangL;
 			size_t i = 0;
 			while (i < line.size()) {
 				if (line[i].tab) {
@@ -1597,11 +1836,11 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 			return c != '.' && c != ',' && c != ';' && c != ':' && c != '!' && c != '?' &&
 				   c != ')' && c != ']' && c != '}' && c != '\'' && c != '"';
 		};
-		if (extraGap > 0.f) {
+		if (std::fabs(extraGap) > 1e-5f || std::fabs(letterTrack) > 1e-5f) {
 			for (size_t i = 0; i < line.size(); ++i) {
 				placeText(ecs, cx, ctx.page, x, ctx.cursorY, line[i].text, vis, sizeLocal,
-						  defaultFont, measure, line[i].style, storyBlock, ctx.pose);
-				x += line[i].width + spaceW + extraGap;
+						  defaultFont, measure, line[i].style, storyBlock, ctx.pose, letterTrack);
+				x += line[i].width + letterPad(line[i]) + spaceW + extraGap;
 				++placed;
 			}
 		} else {
@@ -1651,6 +1890,10 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 	const float maxSp = spaceW * (vis.wordSpacingMax / 100.f);
 	const float stretchPer = justifyBody ? std::max(maxSp - desiredSp, spaceW * 0.05f) : spaceW;
 	const float shrinkPer = justifyBody ? std::max(desiredSp - minSp, 0.f) : 0.f;
+	const float letterLo = std::min(vis.letterSpacingMin, vis.letterSpacingMax);
+	const float letterHi = std::max(vis.letterSpacingMin, vis.letterSpacingMax);
+	const float letterHiU = std::max(0.f, letterHi) / 1000.f;
+	const float letterLoU = std::max(0.f, -letterLo) / 1000.f;
 
 	auto kpBreak = [&](size_t begin, size_t end, float availFirst, float availBody,
 					   bool paraStart) {
@@ -1674,10 +1917,15 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 			const float avail = (i == 0 && paraStart) ? availFirst : availBody;
 			float w = 0.f;
 			int gaps = 0;
+			float letterStretchAcc = 0.f;
+			float letterShrinkAcc = 0.f;
+			bool sawTab = false;
 			bool relaxed = false;
+			const float edgeL = vis.opticalMargin ? atoms[begin + i].hangL : 0.f;
 			for (size_t j = i; j < n; ++j) {
 				const auto& a = atoms[begin + j];
 				if (a.tab) {
+					sawTab = true;
 					const float lineIndent =
 						((i == 0 && paraStart) ? indentLocal : 0.f) + vis.leftIndent + hang;
 					w = std::max(w, nextTabX(lineIndent + w) - lineIndent);
@@ -1687,6 +1935,15 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 						++gaps;
 					}
 					w += a.width;
+					int lg = std::max(0, a.glyphs - 1);
+					if (j > i) {
+						const auto& prev = atoms[begin + j - 1];
+						if (!prev.spaceAfter && !prev.tab && !prev.newline) {
+							++lg;
+						}
+					}
+					letterStretchAcc += static_cast<float>(lg) * a.em * letterHiU;
+					letterShrinkAcc += static_cast<float>(lg) * a.em * letterLoU;
 				}
 				const bool lastL = (j + 1 == n);
 				if (!a.breakAfter && !lastL) {
@@ -1694,9 +1951,18 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 				}
 				const bool hyph = a.hyphenAtBreak && !lastL;
 				const float lineW = w + (hyph ? a.hyphenW : 0.f);
-				const float stretch = spaceW * 0.5f + stretchPer * static_cast<float>(gaps);
-				const float shrink = shrinkPer * static_cast<float>(gaps);
-				const float diff = avail - lineW;
+				float ls = letterStretchAcc;
+				float lsh = letterShrinkAcc;
+				if (hyph) {
+					ls += a.em * letterHiU;
+					lsh += a.em * letterLoU;
+				}
+				const bool useLetter = justifyBody && !sawTab;
+				const float stretch =
+					spaceW * 0.5f + stretchPer * static_cast<float>(gaps) + (useLetter ? ls : 0.f);
+				const float shrink = shrinkPer * static_cast<float>(gaps) + (useLetter ? lsh : 0.f);
+				const float edgeR = vis.opticalMargin ? (hyph ? 0.7f * a.hyphenW : a.hangR) : 0.f;
+				const float diff = avail + edgeL + edgeR - lineW;
 				const bool overfull = diff < -shrink;
 				if (overfull && relaxed) {
 					break; // longer lines only get worse
@@ -1770,16 +2036,24 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 				item.text = a.text;
 				item.style = a.style;
 				item.width = a.width;
+				item.glyphs = a.glyphs;
+				item.em = a.em;
+				item.hangL = a.hangL;
+				item.hangR = a.hangR;
 				open = true;
 			} else {
 				item.text += a.text;
 				item.width += a.width;
+				item.glyphs += a.glyphs;
+				item.hangR = a.hangR;
 			}
 			const bool lineEnd = (k + 1 == le);
 			if (a.spaceAfter || lineEnd) {
 				if (lineEnd && hyph) {
 					item.text += '-';
 					item.width += a.hyphenW;
+					item.glyphs += 1;
+					item.hangR = vis.opticalMargin ? 0.7f * a.hyphenW : 0.f;
 				}
 				flushItem();
 			}
@@ -2817,11 +3091,10 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 							const auto next = blocks[bi + 1];
 							if (ecs.hasComponent<ecs::CStoryParagraph>(next)) {
 								nextNeed = std::min(
-									nextNeed,
-									estimateParagraphHeight(
-										ecs, cx, &measure, ctx.contentW, unit,
-										ecs.getComponent<ecs::CStoryParagraph>(next), defaultFont,
-										listIndex + 1));
+									nextNeed, estimateParagraphHeight(
+												  ecs, cx, &measure, ctx.contentW, unit,
+												  ecs.getComponent<ecs::CStoryParagraph>(next),
+												  defaultFont, listIndex + 1));
 							}
 							need += nextNeed;
 						}
@@ -3045,58 +3318,61 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 				};
 
 				auto cellLines = [&](const ecs::StoryCell& cell, int row) {
-					// Greedy word wrap bounded by the measured cell width: a long
-					// prose cell grows its row instead of bleeding past the table
-					// edge. (Unbounded wrap-to-height was making tables a block
-					// tall; wrapping to the column span keeps rows honest.)
-					std::string text = cellPlain(cell);
-					if (text.empty()) {
-						text = " ";
-					}
+					// Same Knuth-Plass breaker as body text, bounded by the cell.
+					// A long prose cell grows its row instead of bleeding past the
+					// table edge.
 					const bool header = row < headerRows;
-					// A header label in a fixed-geometry table (authored row
-					// heights) stays on one line: its row only fits one line,
-					// and a substitute face running a few points wide must not
-					// reflow the table's pagination (the source cells declare
-					// ClipContentToTextCell=false for the same reason).
 					if (header && !table.rowHeights.empty()) {
+						std::string text = cellPlain(cell);
+						if (text.empty()) {
+							text = " ";
+						}
 						return std::vector<std::string>{text};
 					}
 					const auto& style = header ? headStyle : cellStyle;
 					const float wrapSize = header ? headSizeLocal : sizeLocal;
+					const float wrapLead = header ? headLeadLocal : leadLocal;
 					const auto face =
 						header && cx.boldFont != entt::null ? cx.boldFont : defaultFont;
 					float avail = colSpanW(cell.column, std::max(1, cell.columnSpan)) - inset * 2.f;
 					avail -= static_cast<float>(cellChipCount(cell)) * (chip + chipGap);
 					avail = std::max(avail, 0.001f);
+					auto wrapStyle = style;
+					wrapStyle.leftIndent = 0.f;
+					wrapStyle.rightIndent = 0.f;
+					wrapStyle.firstLineIndent = 0.f;
 					std::vector<std::string> lines;
-					std::string current;
-					size_t pos = 0;
-					while (pos <= text.size()) {
-						size_t next = text.find(' ', pos);
-						if (next == std::string::npos) {
-							next = text.size();
+					cx.captured = &lines;
+					cx.captureLines = true;
+					PlaceCtx box = ctx;
+					box.cursorX = 0.f;
+					box.cursorY = 0.f;
+					box.contentW = avail;
+					box.contentBottom = 1.e8f;
+					box.usingFrames = false;
+					box.fixedChain = false;
+					box.overflows = 0;
+					int placedDummy = 0;
+					for (auto b : cell.blocks) {
+						if (!ecs.hasComponent<ecs::CStoryParagraph>(b)) {
+							continue;
 						}
-						const std::string word = text.substr(pos, next - pos);
-						if (!word.empty()) {
-							const std::string candidate =
-								current.empty() ? word : current + " " + word;
-							const float w = measurePiece(ecs, cx, &measure, style, wrapSize, face,
-														 entt::null, candidate);
-							if (w > avail && !current.empty()) {
-								lines.push_back(current);
-								current = word;
-							} else {
-								current = candidate;
+						std::vector<ecs::StoryRun> runs;
+						for (const auto& run : ecs.getComponent<ecs::CStoryParagraph>(b).runs) {
+							if (!isSwatchRun(run) && !run.text.empty()) {
+								runs.push_back(run);
 							}
 						}
-						if (next >= text.size()) {
-							break;
+						if (runs.empty()) {
+							continue;
 						}
-						pos = next + 1;
+						emitWrapped(ecs, cx, box, &measure, runs, "", wrapStyle, wrapSize, wrapLead,
+									0.f, face, placedDummy, entt::null);
 					}
-					if (!current.empty() || lines.empty()) {
-						lines.push_back(current.empty() ? " " : current);
+					cx.captureLines = false;
+					cx.captured = nullptr;
+					if (lines.empty()) {
+						lines.push_back(" ");
 					}
 					return lines;
 				};

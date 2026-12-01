@@ -14,9 +14,9 @@ PDF emit stays in **rigPdf** (leaf). [Relay](https://github.com/GitBruno/relayou
 
 ```bash
 cmake -S packs/rigLayout/examples/layout -B packs/rigLayout/examples/layout/build
-cmake --build packs/rigLayout/examples/layout/build --target layout
-./packs/rigLayout/examples/layout/build/bin/layout
-./packs/rigLayout/examples/layout/build/bin/layout --smoke-layout
+cmake --build packs/rigLayout/examples/layout/build --target example-layout
+./packs/rigLayout/examples/layout/build/bin/example-layout
+./packs/rigLayout/examples/layout/build/bin/example-layout --smoke-layout
 ```
 
 ## Style
