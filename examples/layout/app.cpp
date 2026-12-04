@@ -408,29 +408,21 @@ void LayoutApp::wireHostUi() {
 		drawSpread(x, y, w, h);
 	});
 	mui->statusBar().setLeft(std::to_string(m_placed) + " runs");
-	mui->statusBar().setSlot({"page.prev",
-							  [] { return std::string("<"); },
-							  0.f,
-							  {},
-							  [] { return std::string("Previous page"); },
-							  [this] { showPage(m_page - 1); },
-							  [this] { return m_page > 0; }});
-	mui->statusBar().setSlot({"page.label",
-							  [this] {
+	mui->statusBar().setSlot({"page", {}, 176.f, [this] {
 								  const int n = pageCount();
-								  return "Page " + std::to_string(n > 0 ? m_page + 1 : 0) + " of " +
-										 std::to_string(n);
-							  },
-							  0.f});
-	mui->statusBar().setSlot({"page.next",
-							  [] { return std::string(">"); },
-							  0.f,
-							  {},
-							  [] { return std::string("Next page"); },
-							  [this] { showPage(m_page + 1); },
-							  [this] {
-								  const int n = pageCount();
-								  return n > 0 && m_page + 1 < n;
+								  ImGui::BeginDisabled(m_page <= 0);
+								  if (ImGui::SmallButton("<##folioPagePrev")) {
+									  showPage(m_page - 1);
+								  }
+								  ImGui::EndDisabled();
+								  ImGui::SameLine(0.f, 6.f);
+								  ImGui::Text("Page %d of %d", n > 0 ? m_page + 1 : 0, n);
+								  ImGui::SameLine(0.f, 6.f);
+								  ImGui::BeginDisabled(n <= 0 || m_page + 1 >= n);
+								  if (ImGui::SmallButton(">##folioPageNext")) {
+									  showPage(m_page + 1);
+								  }
+								  ImGui::EndDisabled();
 							  }});
 	mui->setDockLayoutBuilder([mui](ImGuiID dockspaceId) {
 		ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspaceId);
