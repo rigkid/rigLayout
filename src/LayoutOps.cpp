@@ -25,6 +25,8 @@
 
 #include <string>
 
+#include <glm/glm.hpp>
+
 #include <algorithm>
 #include <cmath>
 
@@ -1009,13 +1011,100 @@ void clearObjectStyle(MEcs& ecs, entt::entity object) {
 	ecs.removeComponent<ecs::CLayoutAppliedObjectStyle>(object);
 }
 
+bool pathLocalBounds(const ecs::CPath& path, float& x, float& y, float& w, float& h) {
+	float minx = 0.f;
+	float miny = 0.f;
+	float maxx = 0.f;
+	float maxy = 0.f;
+	bool any = false;
+	auto consider = [&](float px, float py) {
+		if (!any) {
+			minx = maxx = px;
+			miny = maxy = py;
+			any = true;
+			return;
+		}
+		minx = std::min(minx, px);
+		miny = std::min(miny, py);
+		maxx = std::max(maxx, px);
+		maxy = std::max(maxy, py);
+	};
+	for (const auto& cmd : path.commands) {
+		using Cmd = ecs::CPath::Cmd;
+		if (cmd.type == Cmd::Close) {
+			continue;
+		}
+		consider(cmd.p.x, cmd.p.y);
+		if (cmd.type == Cmd::CubicTo || cmd.type == Cmd::QuadTo) {
+			consider(cmd.c1.x, cmd.c1.y);
+		}
+		if (cmd.type == Cmd::CubicTo) {
+			consider(cmd.c2.x, cmd.c2.y);
+		}
+	}
+	if (!any) {
+		return false;
+	}
+	x = minx;
+	y = miny;
+	w = maxx - minx;
+	h = maxy - miny;
+	return w > 0.f && h > 0.f;
+}
+
 bool isImageFrame(MEcs& ecs, entt::entity e) {
-	if (e == entt::null || !ecs.registry().valid(e) || !ecs.hasComponent<ecs::CRectangle>(e) ||
-		!ecs.hasComponent<ecs::CAssetRef>(e)) {
+	if (e == entt::null || !ecs.registry().valid(e) || !ecs.hasComponent<ecs::CAssetRef>(e)) {
+		return false;
+	}
+	const bool hasGeom =
+		ecs.hasComponent<ecs::CRectangle>(e) ||
+		(ecs.hasComponent<ecs::CPath>(e) && !ecs.getComponent<ecs::CPath>(e).empty());
+	if (!hasGeom) {
 		return false;
 	}
 	const auto& ref = ecs.getComponent<ecs::CAssetRef>(e);
 	return ref.kind == ecs::CAssetRef::Kind::Image && !ref.path.empty();
+}
+
+bool ensureImageFramePath(MEcs& ecs, entt::entity e) {
+	if (e == entt::null || !ecs.registry().valid(e)) {
+		return false;
+	}
+	if (ecs.hasComponent<ecs::CPath>(e) && !ecs.getComponent<ecs::CPath>(e).empty()) {
+		return true;
+	}
+	if (!ecs.hasComponent<ecs::CRectangle>(e)) {
+		return false;
+	}
+	const auto& rect = ecs.getComponent<ecs::CRectangle>(e);
+	ecs::CPath path;
+	using Cmd = ecs::CPath::Cmd;
+	ecs::CPath::Command m;
+	m.type = Cmd::MoveTo;
+	m.p = {rect.x, rect.y};
+	path.commands.push_back(m);
+	ecs::CPath::Command a;
+	a.type = Cmd::LineTo;
+	a.p = {rect.x + rect.width, rect.y};
+	path.commands.push_back(a);
+	ecs::CPath::Command b;
+	b.type = Cmd::LineTo;
+	b.p = {rect.x + rect.width, rect.y + rect.height};
+	path.commands.push_back(b);
+	ecs::CPath::Command c;
+	c.type = Cmd::LineTo;
+	c.p = {rect.x, rect.y + rect.height};
+	path.commands.push_back(c);
+	ecs::CPath::Command close;
+	close.type = Cmd::Close;
+	path.commands.push_back(close);
+	if (ecs.hasComponent<ecs::CPath>(e)) {
+		ecs.getComponent<ecs::CPath>(e) = path;
+	} else {
+		ecs.addComponent(e, path);
+	}
+	ecs.removeComponent<ecs::CRectangle>(e);
+	return true;
 }
 
 void setImageFit(MEcs& ecs, entt::entity e, ecs::CImageFit::Fit fit) {
@@ -1068,11 +1157,55 @@ void fitFrameToImageContent(MEcs& ecs, entt::entity e, float imagePxW, float ima
 	f.offsetX = 0.f;
 	f.offsetY = 0.f;
 	f.scale = 1.f;
-	auto& rect = ecs.getComponent<ecs::CRectangle>(e);
-	const auto place =
-		ecs::resolveImageContent(rect.width, rect.height, imagePxW, imagePxH, f, pxPerLocal);
-	rect.width = std::max(0.01f, place.width);
-	rect.height = std::max(0.01f, place.height);
+	float boxW = 0.f;
+	float boxH = 0.f;
+	if (ecs.hasComponent<ecs::CRectangle>(e)) {
+		const auto& rect = ecs.getComponent<ecs::CRectangle>(e);
+		boxW = rect.width;
+		boxH = rect.height;
+	} else if (ecs.hasComponent<ecs::CPath>(e)) {
+		float bx = 0.f;
+		float by = 0.f;
+		if (!pathLocalBounds(ecs.getComponent<ecs::CPath>(e), bx, by, boxW, boxH)) {
+			return;
+		}
+	} else {
+		return;
+	}
+	const auto place = ecs::resolveImageContent(boxW, boxH, imagePxW, imagePxH, f, pxPerLocal);
+	const float newW = std::max(0.01f, place.width);
+	const float newH = std::max(0.01f, place.height);
+	if (ecs.hasComponent<ecs::CRectangle>(e)) {
+		auto& rect = ecs.getComponent<ecs::CRectangle>(e);
+		rect.width = newW;
+		rect.height = newH;
+	} else if (ecs.hasComponent<ecs::CPath>(e) && boxW > 1e-6f && boxH > 1e-6f) {
+		auto& path = ecs.getComponent<ecs::CPath>(e);
+		float bx = 0.f;
+		float by = 0.f;
+		float bw = 0.f;
+		float bh = 0.f;
+		pathLocalBounds(path, bx, by, bw, bh);
+		const float sx = newW / bw;
+		const float sy = newH / bh;
+		auto scalePt = [&](glm::vec2& p) {
+			p.x = bx + (p.x - bx) * sx;
+			p.y = by + (p.y - by) * sy;
+		};
+		for (auto& cmd : path.commands) {
+			using Cmd = ecs::CPath::Cmd;
+			if (cmd.type == Cmd::Close) {
+				continue;
+			}
+			scalePt(cmd.p);
+			if (cmd.type == Cmd::CubicTo || cmd.type == Cmd::QuadTo) {
+				scalePt(cmd.c1);
+			}
+			if (cmd.type == Cmd::CubicTo) {
+				scalePt(cmd.c2);
+			}
+		}
+	}
 	if (ecs.hasComponent<ecs::CImageFit>(e)) {
 		ecs.getComponent<ecs::CImageFit>(e) = f;
 	} else {
@@ -1081,26 +1214,65 @@ void fitFrameToImageContent(MEcs& ecs, entt::entity e, float imagePxW, float ima
 }
 
 void fillFrameToBleed(MEcs& ecs, entt::entity frame, entt::entity page) {
-	if (frame == entt::null || !ecs.registry().valid(frame) ||
-		!ecs.hasComponent<ecs::CRectangle>(frame) || page == entt::null ||
+	if (frame == entt::null || !ecs.registry().valid(frame) || page == entt::null ||
 		!ecs.registry().valid(page) || !ecs.hasComponent<ecs::CPage>(page)) {
 		return;
 	}
+	const bool hasRect = ecs.hasComponent<ecs::CRectangle>(frame);
+	const bool hasPath = ecs.hasComponent<ecs::CPath>(frame);
+	if (!hasRect && !hasPath) {
+		return;
+	}
 	const auto& sheet = ecs.getComponent<ecs::CPage>(page);
-	auto& rect = ecs.getComponent<ecs::CRectangle>(frame);
-	rect.width = sheet.width + sheet.bleedLeft + sheet.bleedRight;
-	rect.height = sheet.height + sheet.bleedTop + sheet.bleedBottom;
-	// Same split as createTextFrame: the transform owns the origin, the rectangle starts at 0.
-	rect.x = 0.f;
-	rect.y = 0.f;
+	const float w = sheet.width + sheet.bleedLeft + sheet.bleedRight;
+	const float h = sheet.height + sheet.bleedTop + sheet.bleedBottom;
+	const float ox = -sheet.bleedLeft;
+	const float oy = -sheet.bleedTop;
+	if (hasRect) {
+		auto& rect = ecs.getComponent<ecs::CRectangle>(frame);
+		rect.width = w;
+		rect.height = h;
+		// Same split as createTextFrame: the transform owns the origin, the rectangle starts at 0.
+		rect.x = 0.f;
+		rect.y = 0.f;
+		if (ecs.hasComponent<ecs::CTransform>(frame)) {
+			auto& xf = ecs.getComponent<ecs::CTransform>(frame);
+			xf.position.x = ox;
+			xf.position.y = oy;
+			xf.euler.z = 0.f;
+		} else {
+			rect.x = ox;
+			rect.y = oy;
+		}
+		return;
+	}
+	ecs::CPath path;
+	using Cmd = ecs::CPath::Cmd;
+	ecs::CPath::Command m;
+	m.type = Cmd::MoveTo;
+	m.p = {0.f, 0.f};
+	path.commands.push_back(m);
+	ecs::CPath::Command a;
+	a.type = Cmd::LineTo;
+	a.p = {w, 0.f};
+	path.commands.push_back(a);
+	ecs::CPath::Command b;
+	b.type = Cmd::LineTo;
+	b.p = {w, h};
+	path.commands.push_back(b);
+	ecs::CPath::Command c;
+	c.type = Cmd::LineTo;
+	c.p = {0.f, h};
+	path.commands.push_back(c);
+	ecs::CPath::Command close;
+	close.type = Cmd::Close;
+	path.commands.push_back(close);
+	ecs.getComponent<ecs::CPath>(frame) = path;
 	if (ecs.hasComponent<ecs::CTransform>(frame)) {
 		auto& xf = ecs.getComponent<ecs::CTransform>(frame);
-		xf.position.x = -sheet.bleedLeft;
-		xf.position.y = -sheet.bleedTop;
+		xf.position.x = ox;
+		xf.position.y = oy;
 		xf.euler.z = 0.f;
-	} else {
-		rect.x = -sheet.bleedLeft;
-		rect.y = -sheet.bleedTop;
 	}
 }
 

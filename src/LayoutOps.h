@@ -12,6 +12,7 @@
 #include "CImageFit.h"
 #include "CLayout.h"
 #include "CPage.h"
+#include "CPath.h"
 #include "LayoutCompose.h"
 
 namespace rigkit {
@@ -173,8 +174,24 @@ bool assignObjectStyle(MEcs& ecs, entt::entity object, entt::entity style);
 /** @brief Drop the style link. The baked fill and stroke stay on the shape. */
 void clearObjectStyle(MEcs& ecs, entt::entity object);
 
-/** @brief True when the entity is an image frame (rectangle + image asset). */
+/**
+ * @brief True when the entity is an image frame.
+ * @details Rectangle or non-empty path geometry plus a non-empty image `CAssetRef`.
+ */
 bool isImageFrame(MEcs& ecs, entt::entity e);
+
+/**
+ * @brief Axis-aligned local bounds of @p path command endpoints.
+ * @return False when the path has no usable points or the box is empty.
+ */
+bool pathLocalBounds(const ecs::CPath& path, float& x, float& y, float& w, float& h);
+
+/**
+ * @brief Convert a rectangle image frame to a closed 4-point local `CPath`.
+ * @details Removes `CRectangle`. No-op when already a path frame. Returns false when
+ * @p e is not an image frame.
+ */
+bool ensureImageFramePath(MEcs& ecs, entt::entity e);
 
 /** @brief Ensure `CImageFit` and set the CSS object-fit mode. */
 void setImageFit(MEcs& ecs, entt::entity e, ecs::CImageFit::Fit fit);
@@ -183,18 +200,19 @@ void setImageFit(MEcs& ecs, entt::entity e, ecs::CImageFit::Fit fit);
 void centerImageContent(MEcs& ecs, entt::entity e);
 
 /**
- * @brief Resize the frame rectangle to the current content size at 72 ppi.
+ * @brief Resize the frame geometry to the current content size at 72 ppi.
  * @details Leaves fit as `none` so the texture fills the new frame without letterboxing.
+ * Scales a path frame's vertices about the local origin when the frame has no rectangle.
  */
 void fitFrameToImageContent(MEcs& ecs, entt::entity e, float imagePxW, float imagePxH,
 							float pxPerLocal);
 
 /**
  * @brief Size @p frame to the page trim plus bleed and move it so it covers that box.
- * @details Writes `CRectangle` width / height and the origin (transform position when the
- * frame has one, else the rectangle x / y) in page units, and clears rotation. Does not
- * change image fit, and does not account for the inside edge of a facing spread. No-op when
- * @p frame has no rectangle or @p page is not a page.
+ * @details Writes rectangle or closed-path contour and the origin (transform position when
+ * the frame has one) in page units, and clears rotation. Does not change image fit, and
+ * does not account for the inside edge of a facing spread. No-op when @p frame has neither
+ * rectangle nor path, or @p page is not a page.
  */
 void fillFrameToBleed(MEcs& ecs, entt::entity frame, entt::entity page);
 
@@ -264,7 +282,7 @@ entt::entity pageOf(MEcs& ecs, entt::entity e);
 
 /**
  * @brief Frame box in page units as (x, y, w, h).
- * @return False when the entity has no rectangle or the box is empty.
+ * @return False when the entity has no rectangle, ellipse, or path box.
  */
 bool framePageBounds(MEcs& ecs, entt::entity e, float& x, float& y, float& w, float& h);
 
@@ -294,6 +312,15 @@ void imageFrameSize(const ecs::CPage& page, const std::string& path, float& w, f
 /** @brief Image frame on @p page at (x, y) in page units, fit `contain`. Null on bad input. */
 entt::entity createImageFrame(MEcs& ecs, entt::entity page, float x, float y, float w, float h,
 							  const std::string& path, entt::entity documentLayer);
+
+/**
+ * @brief Polygon (or path) image frame from @p path geometry.
+ * @details Normalizes the path so its local min sits at (0,0) and places that origin at the
+ * previous local min in page space via `CTransform`. Empty @p assetPath creates a closed
+ * empty frame (path + light stroke) ready for Place / drop.
+ */
+entt::entity createImageFrameFromPath(MEcs& ecs, entt::entity page, ecs::CPath path,
+									  const std::string& assetPath, entt::entity documentLayer);
 
 /** @brief Image frame centred on (px, py), sized by `imageFrameSize` and kept on the page. */
 entt::entity createImageFrameAtPoint(MEcs& ecs, entt::entity page, float px, float py,

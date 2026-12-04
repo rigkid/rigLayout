@@ -437,7 +437,7 @@ void LayoutApp::wireHostUi() {
 					   "Status-bar arrows, Left/Right, or [ ] change page.\n"
 					   "Tools: Select V, Move W, Rotate E, Scale R. Edit Undo/Redo is live.\n"
 					   "PDF is written to data/export/folio.pdf.");
-	mui->setGizmoDrawer([this](float x, float y, float w, float h, rigkit::IMui::GizmoOp) {
+	mui->setGizmoDrawer([this](float x, float y, float w, float h, rigkit::Mui::GizmoOp) {
 		if (auto* uiNow = m_engine ? m_engine->getUiManager() : nullptr) {
 			if (auto* muiNow = dynamic_cast<rigkit::Mui*>(uiNow)) {
 				if (auto* wm = muiNow->getWindowManager()) {

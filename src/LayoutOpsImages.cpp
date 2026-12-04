@@ -2,10 +2,12 @@
 
 #include "ecs/MEcs.h"
 #include "CAssetRef.h"
+#include "CDrawStyle.h"
 #include "CEllipse.h"
 #include "CGuide.h"
 #include "CImageFit.h"
 #include "CLayout.h"
+#include "CPath.h"
 #include "CProject.h"
 #include "CRectangle.h"
 #include "CRelationship.h"
@@ -112,6 +114,67 @@ entt::entity pageOf(MEcs& ecs, entt::entity e) {
 }
 
 bool framePageBounds(MEcs& ecs, entt::entity e, float& x, float& y, float& w, float& h) {
+	if (ecs.hasComponent<ecs::CPath>(e) && !ecs.hasComponent<ecs::CRectangle>(e)) {
+		const auto& path = ecs.getComponent<ecs::CPath>(e);
+		float lx = 0.f;
+		float ly = 0.f;
+		float lw = 0.f;
+		float lh = 0.f;
+		if (!pathLocalBounds(path, lx, ly, lw, lh)) {
+			return false;
+		}
+		float ox = 0.f;
+		float oy = 0.f;
+		float ang = 0.f;
+		if (ecs.hasComponent<ecs::CTransform>(e)) {
+			const auto& xf = ecs.getComponent<ecs::CTransform>(e);
+			ox = xf.position.x;
+			oy = xf.position.y;
+			ang = xf.euler.z;
+		}
+		if (std::fabs(ang) < 1e-6f) {
+			x = ox + lx;
+			y = oy + ly;
+			w = lw;
+			h = lh;
+			return w > 0.f && h > 0.f;
+		}
+		const float ca = std::cos(ang);
+		const float sa = std::sin(ang);
+		auto map = [&](float px, float py, float& qx, float& qy) {
+			qx = ox + px * ca - py * sa;
+			qy = oy + px * sa + py * ca;
+		};
+		float minx = 0.f;
+		float miny = 0.f;
+		float maxx = 0.f;
+		float maxy = 0.f;
+		bool any = false;
+		auto consider = [&](float px, float py) {
+			float qx = 0.f;
+			float qy = 0.f;
+			map(px, py, qx, qy);
+			if (!any) {
+				minx = maxx = qx;
+				miny = maxy = qy;
+				any = true;
+				return;
+			}
+			minx = std::min(minx, qx);
+			miny = std::min(miny, qy);
+			maxx = std::max(maxx, qx);
+			maxy = std::max(maxy, qy);
+		};
+		consider(lx, ly);
+		consider(lx + lw, ly);
+		consider(lx + lw, ly + lh);
+		consider(lx, ly + lh);
+		x = minx;
+		y = miny;
+		w = maxx - minx;
+		h = maxy - miny;
+		return w > 0.f && h > 0.f;
+	}
 	if (!ecs.hasComponent<ecs::CRectangle>(e)) {
 		if (!ecs.hasComponent<ecs::CEllipse>(e)) {
 			return false;
@@ -270,6 +333,62 @@ entt::entity createImageFrame(MEcs& ecs, entt::entity page, float x, float y, fl
 	ecs.addComponent(e, fit);
 	ecs::CTransform xf;
 	xf.position = {x, y, 0.f};
+	ecs.addComponent(e, xf);
+	ecs.addComponent(e, ecs::CRelationship{page});
+	attachItemToPageLayer(ecs, e, page, documentLayer);
+	return e;
+}
+
+entt::entity createImageFrameFromPath(MEcs& ecs, entt::entity page, ecs::CPath path,
+									  const std::string& assetPath, entt::entity documentLayer) {
+	if (page == entt::null || !ecs.hasComponent<ecs::CPage>(page) || path.empty()) {
+		return entt::null;
+	}
+	float lx = 0.f;
+	float ly = 0.f;
+	float lw = 0.f;
+	float lh = 0.f;
+	if (!pathLocalBounds(path, lx, ly, lw, lh)) {
+		return entt::null;
+	}
+	for (auto& cmd : path.commands) {
+		using Cmd = ecs::CPath::Cmd;
+		if (cmd.type == Cmd::Close) {
+			continue;
+		}
+		cmd.p.x -= lx;
+		cmd.p.y -= ly;
+		if (cmd.type == Cmd::CubicTo || cmd.type == Cmd::QuadTo) {
+			cmd.c1.x -= lx;
+			cmd.c1.y -= ly;
+		}
+		if (cmd.type == Cmd::CubicTo) {
+			cmd.c2.x -= lx;
+			cmd.c2.y -= ly;
+		}
+	}
+	auto e = ecs.createEntity(assetPath.empty() ? "path-frame" : "image-frame");
+	ecs.addComponent(e, path);
+	if (!assetPath.empty()) {
+		ecs::CAssetRef ref;
+		ref.kind = ecs::CAssetRef::Kind::Image;
+		ref.path = assetPath;
+		ecs.addComponent(e, ref);
+		ecs::CImageFit fit;
+		fit.fit = ecs::CImageFit::Fit::Contain;
+		ecs.addComponent(e, fit);
+	} else {
+		ecs::CDrawStyle style;
+		style.hasStroke = true;
+		style.strokeR = 0.35f;
+		style.strokeG = 0.38f;
+		style.strokeB = 0.45f;
+		style.strokeA = 1.f;
+		style.strokeWidth = 0.5f;
+		ecs.addComponent(e, style);
+	}
+	ecs::CTransform xf;
+	xf.position = {lx, ly, 0.f};
 	ecs.addComponent(e, xf);
 	ecs.addComponent(e, ecs::CRelationship{page});
 	attachItemToPageLayer(ecs, e, page, documentLayer);
@@ -673,9 +792,23 @@ bool imageFrameEffectivePpi(MEcs& ecs, entt::entity e, float& ppi, int* pixelWid
 	if (ecs.hasComponent<ecs::CImageFit>(e)) {
 		fit = ecs.getComponent<ecs::CImageFit>(e);
 	}
-	const auto& rect = ecs.getComponent<ecs::CRectangle>(e);
+	float boxW = 0.f;
+	float boxH = 0.f;
+	if (ecs.hasComponent<ecs::CRectangle>(e)) {
+		const auto& rect = ecs.getComponent<ecs::CRectangle>(e);
+		boxW = rect.width;
+		boxH = rect.height;
+	} else if (ecs.hasComponent<ecs::CPath>(e)) {
+		float bx = 0.f;
+		float by = 0.f;
+		if (!pathLocalBounds(ecs.getComponent<ecs::CPath>(e), bx, by, boxW, boxH)) {
+			return false;
+		}
+	} else {
+		return false;
+	}
 	const float pxPerLocal = imagePxPerLocal(ecs, e);
-	const auto place = ecs::resolveImageContent(rect.width, rect.height, static_cast<float>(iw),
+	const auto place = ecs::resolveImageContent(boxW, boxH, static_cast<float>(iw),
 												static_cast<float>(ih), fit, pxPerLocal);
 	const float unitsPerInch = 72.f / pxPerLocal;
 	const float ppiX = ecs::effectiveImagePpi(static_cast<float>(iw), place.width, unitsPerInch);
@@ -716,9 +849,23 @@ bool imageContentPlacement(MEcs& ecs, entt::entity e, ecs::ImageContentPlacement
 	if (ecs.hasComponent<ecs::CImageFit>(e)) {
 		fit = ecs.getComponent<ecs::CImageFit>(e);
 	}
-	const auto& rect = ecs.getComponent<ecs::CRectangle>(e);
-	out = ecs::resolveImageContent(rect.width, rect.height, static_cast<float>(iw),
-								   static_cast<float>(ih), fit, imagePxPerLocal(ecs, e));
+	float boxW = 0.f;
+	float boxH = 0.f;
+	if (ecs.hasComponent<ecs::CRectangle>(e)) {
+		const auto& rect = ecs.getComponent<ecs::CRectangle>(e);
+		boxW = rect.width;
+		boxH = rect.height;
+	} else if (ecs.hasComponent<ecs::CPath>(e)) {
+		float bx = 0.f;
+		float by = 0.f;
+		if (!pathLocalBounds(ecs.getComponent<ecs::CPath>(e), bx, by, boxW, boxH)) {
+			return false;
+		}
+	} else {
+		return false;
+	}
+	out = ecs::resolveImageContent(boxW, boxH, static_cast<float>(iw), static_cast<float>(ih), fit,
+								   imagePxPerLocal(ecs, e));
 	return true;
 }
 
