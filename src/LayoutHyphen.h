@@ -17,7 +17,7 @@ namespace rigkit {
 namespace layout {
 
 class Hyphenator {
-public:
+  public:
 	/**
 	 * @brief Load a pattern file. Returns false when missing or empty.
 	 * @details Accepts libhyphen `.dic` (first line = encoding,
@@ -35,7 +35,7 @@ public:
 	 */
 	std::vector<size_t> breaks(const std::string& word) const;
 
-private:
+  private:
 	/// key = pattern letters (with '.' boundaries); value = digit per gap (size = key length + 1)
 	std::unordered_map<std::string, std::vector<unsigned char>> m_patterns;
 	size_t m_maxLen = 0;

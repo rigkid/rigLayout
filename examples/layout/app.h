@@ -16,7 +16,6 @@ class LayoutApp : public rigkit::IApp {
 
   private:
 	void buildFolio();
-	void writePdf();
 	void drawSpread(float holeX, float holeY, float holeW, float holeH);
 	void handleViewInput(float holeX, float holeY, float holeW, float holeH, float strip);
 	void handlePick(rigkit::MEcs& ecs, entt::entity page, float strip);
@@ -28,7 +27,6 @@ class LayoutApp : public rigkit::IApp {
 	bool m_panning = false;
 	int m_page = 0;
 	int m_placed = 0;
-	std::string m_pdfPath;
 	rigkit::View2D m_view;
 	rigkit::UndoStack m_undo;
 };

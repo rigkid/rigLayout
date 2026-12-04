@@ -14,8 +14,8 @@ namespace {
 
 using project::addSerializer;
 using project::entityIdFromString;
-using project::entityIdString;
 using project::EntityIdMap;
+using project::entityIdString;
 using project::ordered_json;
 
 struct PendingRef {
@@ -32,8 +32,8 @@ struct StoryPendingRefs {
 	std::vector<PendingRef> refs;
 };
 
-entt::entity parseEntityRef(entt::registry& reg, entt::entity owner, const std::string& field, const std::string& id,
-							size_t index = 0, size_t subIndex = 0) {
+entt::entity parseEntityRef(entt::registry& reg, entt::entity owner, const std::string& field,
+							const std::string& id, size_t index = 0, size_t subIndex = 0) {
 	if (id.empty()) {
 		return entt::null;
 	}
@@ -396,13 +396,14 @@ void remapViaEntityIdMap(entt::registry& reg, const EntityIdMap& idMap) {
 
 } // namespace
 
-void clearPendingRefs(entt::registry& reg) { reg.ctx().erase<StoryPendingRefs>(); }
+void clearPendingRefs(entt::registry& reg) {
+	reg.ctx().erase<StoryPendingRefs>();
+}
 
 void registerSerializers(project::ComponentSerializerRegistry& registry) {
-	addSerializer<ecs::CStoryParagraphStyle>(registry, "StoryParagraphStyle",
-											 "rig.story.paragraph_style", serializeParagraphStyle,
-											 deserializeParagraphStyle, remapViaEntityIdMap, {},
-											 resolveContractRefs, clearPendingRefs);
+	addSerializer<ecs::CStoryParagraphStyle>(
+		registry, "StoryParagraphStyle", "rig.story.paragraph_style", serializeParagraphStyle,
+		deserializeParagraphStyle, remapViaEntityIdMap, {}, resolveContractRefs, clearPendingRefs);
 	addSerializer<ecs::CStoryCharacterStyle>(registry, "StoryCharacterStyle",
 											 "rig.story.character_style", serializeCharacterStyle,
 											 deserializeCharacterStyle);

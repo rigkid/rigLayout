@@ -127,8 +127,7 @@ float computedSpine(unsigned pageCount, const ecs::CBookBinding& binding, CoverU
  * @details Does not change trim width/height/bleed. Clears override only when calling
  * with useOverride=false semantics: if binding.hasSpineOverride, that value wins.
  */
-void applyBindingToCoverSpec(CoverSpec& spec, unsigned pageCount,
-							 const ecs::CBookBinding& binding);
+void applyBindingToCoverSpec(CoverSpec& spec, unsigned pageCount, const ecs::CBookBinding& binding);
 
 /** @brief Resolve panel widths from the typed measurements (no ECS access). */
 CoverResolved resolveCover(CoverSpec spec);

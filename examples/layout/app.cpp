@@ -3,10 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -18,7 +15,6 @@
 
 #include "core/RigKitEngine.h"
 #include "core/pack/MPack.h"
-#include "core/util/AppPaths.h"
 #include "ecs/MEcs.h"
 #include "ecs/PropertyReflection.h"
 #include "packs/rigColorspace/src/rigColorspace.h"
@@ -28,7 +24,6 @@
 #include "packs/rigImGui/src/rigImGui.h"
 #include "packs/rigLayout/src/rigLayout.h"
 #include "packs/rigLayoutComponent/src/rigLayoutComponent.h"
-#include "packs/rigPdfWrite/src/rigPdfWrite.h"
 #include "packs/rigProject/src/rigProject.h"
 #include "packs/rigProjectComponent/src/rigProjectComponent.h"
 #include "packs/rigStoryComponent/src/rigStoryComponent.h"
@@ -41,8 +36,6 @@
 #include "CText.h"
 #include "CTransform.h"
 #include "LayoutCompose.h"
-
-namespace fs = std::filesystem;
 
 namespace {
 
@@ -187,9 +180,9 @@ void LayoutApp::parseCommandLineArgs(const rigkit::CommandLineArgs& args) {
 	}
 	if (args.hasFlag("help") || args.hasFlag("h")) {
 		std::cout << "folio - rigLayout example\n\n"
-				  << "  Compose a short trade-paperback story onto CPage + CText,\n"
-				  << "  preview the spread, and write data/export/folio.pdf.\n\n"
-				  << "  --smoke-layout    Compose + PDF + exit (CI)\n"
+				  << "  Compose a short trade-paperback story onto CPage + CText\n"
+				  << "  and preview the spread.\n\n"
+				  << "  --smoke-layout    Compose + exit (CI)\n"
 				  << "  --help\n";
 		std::exit(0);
 	}
@@ -210,16 +203,13 @@ void LayoutApp::setup() {
 	packs->registerPack<rigkit::rigStoryComponent>();
 	packs->registerPack<rigkit::rigLayoutComponent>();
 	packs->registerPack<rigkit::rigLayout>();
-	packs->registerPack<rigkit::rigPdfWrite>();
 	packs->registerPack<rigkit::rigImGui>();
 	packs->initAll();
 	packs->setupAll();
 
 	buildFolio();
-	writePdf();
 
 	if (auto* ui = m_engine->getUiManager()) {
-		ui->registerExportAction("PDF...", [this]() { writePdf(); });
 		wireHostUi();
 	}
 
@@ -227,18 +217,6 @@ void LayoutApp::setup() {
 		if (m_placed < 8 || pageCount() < 2) {
 			spdlog::error("folio --smoke-layout: expected 8+ runs and 2+ pages, got {} / {}",
 						  m_placed, pageCount());
-			std::exit(1);
-		}
-		std::error_code ec;
-		const auto sz = fs::file_size(m_pdfPath, ec);
-		if (ec || sz < 64) {
-			spdlog::error("folio --smoke-layout: PDF missing or tiny");
-			std::exit(1);
-		}
-		std::ifstream in(m_pdfPath, std::ios::binary);
-		std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-		if (bytes.find("%PDF") == std::string::npos) {
-			spdlog::error("folio --smoke-layout: missing %PDF header");
 			std::exit(1);
 		}
 		if (auto* win = m_engine->getWindow()) {
@@ -321,7 +299,7 @@ void LayoutApp::buildFolio() {
 	blocks.push_back(makePara(
 		"p-body1", para,
 		{{"Compose does not guess an average character. It measures the same FreeType and "
-		  "HarfBuzz face the PDF will embed, so a four-inch column wraps on real advances. "
+		  "HarfBuzz face the preview uses, so a four-inch column wraps on real advances. "
 		  "First-line indent, alignment, and overflow pages are host fulfillment on top of "
 		  "that bake - not a new schema."}}));
 	blocks.push_back(
@@ -356,24 +334,25 @@ void LayoutApp::buildFolio() {
 
 	blocks.push_back(
 		makePara("p-close", para,
-				 {{"Export is a leaf. rigPdf walks the placed runs and writes a PDF. Open "
-				   "data/export/folio.pdf next to this preview - the wrap should match."}}));
+				 {{"Hosts can after-touch the placed type. Relay is one such host. This "
+				   "example only shows the bake: semantic story in, measured runs out. "
+				   "Nothing here invents a new document schema."}}));
 	blocks.push_back(makePara("p-fold", heading, {{"After the fold"}}));
-	blocks.push_back(makePara(
-		"p-body4", para,
-		{{"This paragraph is here so the story leaves the first sheet. Compose clones "
-		  "the page, keeps the flow, and places the next runs on page two. Use the "
-		  "status-bar arrows, Left/Right, or the bracket keys. The PDF has the same pages."}}));
+	blocks.push_back(
+		makePara("p-body4", para,
+				 {{"This paragraph is here so the story leaves the first sheet. Compose clones "
+				   "the page, keeps the flow, and places the next runs on page two. Use the "
+				   "status-bar arrows, Left/Right, or the bracket keys."}}));
 	blocks.push_back(
 		makePara("p-body5", para,
-				 {{"Hosts can after-touch the placed type. Relay is one such host. This "
-				   "example only shows the bake: semantic story in, measured runs out, PDF as "
-				   "the leaf. Nothing here invents a new document schema."}}));
+				 {{"The preview is a view over the same placed runs a PDF leaf would walk. "
+				   "Relay and other hosts attach export when they need it; the pack stays "
+				   "the bake."}}));
 	blocks.push_back(
 		makePara("p-body6", para,
 				 {{"If you are packing this for a pin, run --smoke-layout in CI. It checks that "
-				   "compose produced enough runs, that folio.pdf exists, and that the file "
-				   "starts with %PDF. The window is optional. The bake is the product."}}));
+				   "compose produced enough runs and pages. The window is optional. The bake "
+				   "is the product."}}));
 
 	auto page = ecs->createEntity("page-0");
 	rigkit::ecs::CPage sheet;
@@ -397,24 +376,6 @@ void LayoutApp::buildFolio() {
 	spdlog::info("folio: placed {} runs on {} page(s)", m_placed, pageCount());
 }
 
-void LayoutApp::writePdf() {
-	auto* packs = m_engine->getPackManager();
-	auto pdf = packs ? packs->getPack<rigkit::rigPdfWrite>() : nullptr;
-	if (!pdf) {
-		return;
-	}
-	m_pdfPath = (fs::path(AppPaths::getDataDir()) / "export" / "folio.pdf").string();
-	const auto written = pdf->writeFile(m_pdfPath);
-	if (!written.ok) {
-		spdlog::error("folio: PDF emit failed");
-		if (m_smoke) {
-			std::exit(1);
-		}
-		return;
-	}
-	spdlog::info("folio wrote {}", m_pdfPath);
-}
-
 void LayoutApp::wireHostUi() {
 	auto* ui = m_engine ? m_engine->getUiManager() : nullptr;
 	auto* mui = ui ? dynamic_cast<rigkit::Mui*>(ui) : nullptr;
@@ -435,8 +396,7 @@ void LayoutApp::wireHostUi() {
 	mui->setAboutIntro("folio - rigLayout pack example.\n"
 					   "Wheel zoom, middle / Alt / Space-drag pan, Ctrl+0 fit.\n"
 					   "Status-bar arrows, Left/Right, or [ ] change page.\n"
-					   "Tools: Select V, Move W, Rotate E, Scale R. Edit Undo/Redo is live.\n"
-					   "PDF is written to data/export/folio.pdf.");
+					   "Tools: Select V, Move W, Rotate E, Scale R. Edit Undo/Redo is live.");
 	mui->setGizmoDrawer([this](float x, float y, float w, float h, rigkit::Mui::GizmoOp) {
 		if (auto* uiNow = m_engine ? m_engine->getUiManager() : nullptr) {
 			if (auto* muiNow = dynamic_cast<rigkit::Mui*>(uiNow)) {
@@ -448,21 +408,29 @@ void LayoutApp::wireHostUi() {
 		drawSpread(x, y, w, h);
 	});
 	mui->statusBar().setLeft(std::to_string(m_placed) + " runs");
-	mui->statusBar().setSlot({"page", {}, 176.f, [this] {
+	mui->statusBar().setSlot({"page.prev",
+							  [] { return std::string("<"); },
+							  0.f,
+							  {},
+							  [] { return std::string("Previous page"); },
+							  [this] { showPage(m_page - 1); },
+							  [this] { return m_page > 0; }});
+	mui->statusBar().setSlot({"page.label",
+							  [this] {
 								  const int n = pageCount();
-								  ImGui::BeginDisabled(m_page <= 0);
-								  if (ImGui::SmallButton("<##folioPagePrev")) {
-									  showPage(m_page - 1);
-								  }
-								  ImGui::EndDisabled();
-								  ImGui::SameLine(0.f, 6.f);
-								  ImGui::Text("Page %d of %d", n > 0 ? m_page + 1 : 0, n);
-								  ImGui::SameLine(0.f, 6.f);
-								  ImGui::BeginDisabled(n <= 0 || m_page + 1 >= n);
-								  if (ImGui::SmallButton(">##folioPageNext")) {
-									  showPage(m_page + 1);
-								  }
-								  ImGui::EndDisabled();
+								  return "Page " + std::to_string(n > 0 ? m_page + 1 : 0) + " of " +
+										 std::to_string(n);
+							  },
+							  0.f});
+	mui->statusBar().setSlot({"page.next",
+							  [] { return std::string(">"); },
+							  0.f,
+							  {},
+							  [] { return std::string("Next page"); },
+							  [this] { showPage(m_page + 1); },
+							  [this] {
+								  const int n = pageCount();
+								  return n > 0 && m_page + 1 < n;
 							  }});
 	mui->setDockLayoutBuilder([mui](ImGuiID dockspaceId) {
 		ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspaceId);

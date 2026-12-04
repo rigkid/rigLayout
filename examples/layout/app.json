@@ -2,7 +2,7 @@
   "name": "layout",
   "version": "0.1.0",
   "license": "MIT",
-  "description": "rigLayout example: compose a short trade story onto pages, preview the sheet, write folio.pdf.",
+  "description": "rigLayout example: compose a short trade story onto pages and preview the sheet.",
   "window": { "width": 880, "height": 720, "title": "rigLayout - folio" },
   "dependencies": [
     { "name": "rigComponent", "url": "https://github.com/rigkid/rigComponent.git", "ref": "main" },
@@ -13,7 +13,6 @@
     { "name": "rigStoryComponent", "url": "https://github.com/rigkid/rigStoryComponent.git", "ref": "main" },
     { "name": "rigLayoutComponent", "url": "https://github.com/rigkid/rigLayoutComponent.git", "ref": "main" },
     { "name": "rigLayout", "url": "https://github.com/rigkid/rigLayout.git", "ref": "main" },
-    { "name": "rigPdfWrite", "url": "https://github.com/rigkid/rigPdfWrite.git", "ref": "main" },
     { "name": "rigImGui", "url": "https://github.com/rigkid/rigImGui.git", "ref": "main" }
   ]
 }

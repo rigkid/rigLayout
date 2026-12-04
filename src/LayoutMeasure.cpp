@@ -1,8 +1,8 @@
 #include "LayoutMeasure.h"
 
-#include "CAssetRef.h"
 #include "core/util/AppPaths.h"
 #include "ecs/MEcs.h"
+#include "CAssetRef.h"
 
 #include <algorithm>
 #include <cmath>
@@ -172,8 +172,7 @@ float TextMeasure::measured(VarFont::Face* face, const ecs::CText& text) {
 	// 1 px, so a 4 in column wraps every few letters. Measure at a real em
 	// and scale - result stays in the same units as fontSize.
 	constexpr float kRefEm = 64.f;
-	float w = VarFont::CalcTextWidth(face, kRefEm, text.text.c_str()) *
-			  (text.fontSize / kRefEm);
+	float w = VarFont::CalcTextWidth(face, kRefEm, text.text.c_str()) * (text.fontSize / kRefEm);
 	if (text.tracking != 0.f && !text.text.empty()) {
 		int glyphs = 0;
 		for (size_t i = 0; i < text.text.size();) {

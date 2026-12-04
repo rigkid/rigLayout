@@ -2,9 +2,9 @@
 
 #include <string>
 
-#include "LayoutCompose.h"
 #include "core/pack/IPack.h"
 #include "core/pack/PackRegistry.h"
+#include "LayoutCompose.h"
 
 namespace rigkit {
 

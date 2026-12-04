@@ -126,8 +126,8 @@ void setChromeOutline(MEcs& ecs, entt::entity e, const ecs::CPage& box) {
 	setComponent(ecs, e, xf);
 }
 
-void setChromeText(MEcs& ecs, entt::entity e, const std::string& text, float x, float y,
-				   float size, int varKind, int align) {
+void setChromeText(MEcs& ecs, entt::entity e, const std::string& text, float x, float y, float size,
+				   int varKind, int align) {
 	ecs::CText t;
 	if (ecs.hasComponent<ecs::CText>(e)) {
 		t = ecs.getComponent<ecs::CText>(e);
