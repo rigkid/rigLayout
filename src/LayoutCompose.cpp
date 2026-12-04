@@ -590,6 +590,15 @@ entt::entity placeImage(MEcs& ecs, ComposeContext& cx, entt::entity page, float 
 	return e;
 }
 
+std::string stripLayoutPrefix(const std::string& name) {
+	static constexpr const char kPrefix[] = "layout-";
+	constexpr size_t kLen = sizeof(kPrefix) - 1;
+	if (name.size() > kLen && name.compare(0, kLen, kPrefix) == 0) {
+		return name.substr(kLen);
+	}
+	return name;
+}
+
 void fillStoryStyleNames(MEcs& ecs) {
 	for (auto e : ecs.view<ecs::CStoryParagraphStyle>()) {
 		auto& s = ecs.getComponent<ecs::CStoryParagraphStyle>(e);
@@ -607,6 +616,44 @@ void fillStoryStyleNames(MEcs& ecs) {
 		auto& f = ecs.getComponent<ecs::CStoryFlow>(e);
 		if (f.name.empty()) {
 			f.name = ecs.entityName(e);
+		}
+	}
+	for (auto e : ecs.view<ecs::CLayoutParagraphStyle>()) {
+		auto& s = ecs.getComponent<ecs::CLayoutParagraphStyle>(e);
+		if (s.name.empty()) {
+			if (s.storyStyle != entt::null && ecs.registry().valid(s.storyStyle)) {
+				if (ecs.hasComponent<ecs::CStoryParagraphStyle>(s.storyStyle)) {
+					s.name = ecs.getComponent<ecs::CStoryParagraphStyle>(s.storyStyle).name;
+				}
+				if (s.name.empty()) {
+					s.name = ecs.entityName(s.storyStyle);
+				}
+			}
+			if (s.name.empty()) {
+				s.name = stripLayoutPrefix(ecs.entityName(e));
+			}
+		}
+		if (s.paint != entt::null) {
+			applyPaintRgba(ecs, s.paint, s.rgba);
+		}
+	}
+	for (auto e : ecs.view<ecs::CLayoutCharacterStyle>()) {
+		auto& s = ecs.getComponent<ecs::CLayoutCharacterStyle>(e);
+		if (s.name.empty()) {
+			if (s.storyStyle != entt::null && ecs.registry().valid(s.storyStyle)) {
+				if (ecs.hasComponent<ecs::CStoryCharacterStyle>(s.storyStyle)) {
+					s.name = ecs.getComponent<ecs::CStoryCharacterStyle>(s.storyStyle).name;
+				}
+				if (s.name.empty()) {
+					s.name = ecs.entityName(s.storyStyle);
+				}
+			}
+			if (s.name.empty()) {
+				s.name = stripLayoutPrefix(ecs.entityName(e));
+			}
+		}
+		if (s.paint != entt::null) {
+			applyPaintRgba(ecs, s.paint, s.rgba);
 		}
 	}
 }
@@ -895,7 +942,7 @@ struct PlaceCtx {
 	bool usingFrames = false;
 	bool overset = false;
 	bool fixedChain = false; ///< CLayoutFrameChain::fixed - never add pages past the last frame
-	bool topSeated = false;	 ///< fixed chain: the region's first baseline has been set by ascent
+	bool topSeated = false;	 ///< text frame: the region's first baseline has been set by ascent
 	std::vector<entt::entity> chainFrames;
 	int frameIndex = -1;
 	int columnIndex = 0;
@@ -1316,7 +1363,7 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 		float hangR = 0.f;
 	};
 	std::vector<Atom> atoms;
-	auto pushWord = [&](const std::string& w, entt::entity style) {
+	auto pushWord = [&](const std::string& w, entt::entity style, bool spaceAfterWord) {
 		if (w.empty()) {
 			return;
 		}
@@ -1367,8 +1414,8 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 			a.text = frags[i];
 			a.style = style;
 			const bool last = (i + 1 == frags.size());
-			a.spaceAfter = last;
-			a.breakAfter = true;
+			a.spaceAfter = last ? spaceAfterWord : false;
+			a.breakAfter = last ? spaceAfterWord : true;
 			a.hyphenAtBreak = !last;
 			atoms.push_back(std::move(a));
 		}
@@ -1380,31 +1427,57 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 	const float spaceForGutter =
 		measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont, entt::null, " ");
 	const float gutter = hang > 0.f ? hang - spaceForGutter : 0.f;
+	bool openWord = false;
 	for (const auto& run : runs) {
 		std::string cur;
 		for (char c : run.text) {
 			if (c == '\n') {
-				pushWord(cur, run.style);
-				cur.clear();
+				if (!cur.empty()) {
+					pushWord(cur, run.style, true);
+					cur.clear();
+				} else if (openWord && !atoms.empty()) {
+					atoms.back().spaceAfter = true;
+					atoms.back().breakAfter = true;
+				}
+				openWord = false;
 				Atom nl;
 				nl.newline = true;
 				atoms.push_back(nl);
 			} else if (c == '\t') {
-				pushWord(cur, run.style);
-				cur.clear();
+				if (!cur.empty()) {
+					pushWord(cur, run.style, true);
+					cur.clear();
+				} else if (openWord && !atoms.empty()) {
+					atoms.back().spaceAfter = true;
+					atoms.back().breakAfter = true;
+				}
+				openWord = false;
 				Atom tab;
 				tab.tab = true;
 				tab.style = run.style;
 				tab.breakAfter = true;
 				atoms.push_back(tab);
 			} else if (std::isspace(static_cast<unsigned char>(c))) {
-				pushWord(cur, run.style);
-				cur.clear();
+				if (!cur.empty()) {
+					pushWord(cur, run.style, true);
+					cur.clear();
+				} else if (openWord && !atoms.empty()) {
+					atoms.back().spaceAfter = true;
+					atoms.back().breakAfter = true;
+				}
+				openWord = false;
 			} else {
 				cur.push_back(c);
 			}
 		}
-		pushWord(cur, run.style);
+		if (!cur.empty()) {
+			pushWord(cur, run.style, false);
+			openWord = true;
+		}
+	}
+	if (openWord && !atoms.empty()) {
+		atoms.back().spaceAfter = true;
+		atoms.back().breakAfter = true;
 	}
 	std::unordered_map<entt::entity, float> emCache;
 	auto emFor = [&](entt::entity style) {
@@ -1533,6 +1606,7 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 		entt::entity style{entt::null};
 		float width = 0.f;
 		bool tab = false;
+		bool spaceAfter = true;
 		int glyphs = 0;
 		float em = 0.f;
 		float hangL = 0.f;
@@ -1575,7 +1649,7 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 				w = std::max(w, dest);
 				continue;
 			}
-			if (i > 0 && !line[i - 1].tab) {
+			if (i > 0 && !line[i - 1].tab && line[i - 1].spaceAfter) {
 				w += spaceW;
 			}
 			w += line[i].width;
@@ -1589,14 +1663,16 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 		}
 		if (cx.captureLines && cx.captured) {
 			std::string s;
+			bool prevSpace = false;
 			for (const auto& it : line) {
 				if (it.tab || it.text.empty()) {
 					continue;
 				}
-				if (!s.empty()) {
+				if (!s.empty() && prevSpace) {
 					s += ' ';
 				}
 				s += it.text;
+				prevSpace = it.spaceAfter;
 			}
 			cx.captured->push_back(s.empty() ? std::string(" ") : std::move(s));
 			ctx.cursorY += leadLocal;
@@ -1604,12 +1680,12 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 			firstLine = false;
 			return;
 		}
-		// A fixed layout's first line sits by its ascent, not its leading: a short
+		// A text frame's first line sits by its ascent, not its leading: a short
 		// frame still shows a line whose leading is taller than the frame.
 		// Ink still has to stay inside: descenders (~0.28em) hang below the baseline.
 		auto roomForLine = [&]() {
 			const float inkBottom = ctx.cursorY + sizeLocal * 0.28f;
-			const bool firstAscentSeat = ctx.usingFrames && ctx.fixedChain &&
+			const bool firstAscentSeat = ctx.usingFrames && !ctx.topSeated &&
 										 ctx.cursorY <= ctx.frameY + ctx.insetT + 1e-4f &&
 										 ctx.contentBottom - ctx.cursorY >= sizeLocal * 0.7f;
 			if (ctx.usingFrames && inkBottom > ctx.contentBottom + 1e-4f && !firstAscentSeat) {
@@ -1627,7 +1703,7 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 			line.clear();
 			return;
 		}
-		if (ctx.fixedChain && ctx.usingFrames && !ctx.topSeated) {
+		if (ctx.usingFrames && !ctx.topSeated) {
 			// InDesign's default first-baseline offset: the first baseline hangs one
 			// ascent below the frame's top inset, whatever the leading.
 			ctx.topSeated = true;
@@ -1640,6 +1716,9 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 				probe.text = it.text;
 				dressText(ecs, cx, probe, vis, sizeLocal, defaultFont, it.style);
 				asc = std::max(asc, measure->ascent(ecs, probe));
+			}
+			if (asc <= 0.f) {
+				asc = sizeLocal * 0.8f;
 			}
 			ctx.cursorY = std::max(ctx.cursorY, ctx.frameY + ctx.insetT + asc);
 		}
@@ -1654,9 +1733,14 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 		const float desiredSpace = spaceW * (vis.wordSpacingDesired / 100.f);
 		const float minSpace = spaceW * (vis.wordSpacingMin / 100.f);
 		const float maxSpace = spaceW * (vis.wordSpacingMax / 100.f);
+		int lineWordGaps = 0;
+		for (size_t i = 0; i + 1 < line.size(); ++i) {
+			if (!line[i].tab && line[i].spaceAfter) {
+				++lineWordGaps;
+			}
+		}
 		const float usedDesired =
-			used - spaceW * static_cast<float>(line.size() > 0 ? line.size() - 1 : 0) +
-			desiredSpace * static_cast<float>(line.size() > 0 ? line.size() - 1 : 0);
+			used + (desiredSpace - spaceW) * static_cast<float>(lineWordGaps);
 		bool hasTab = false;
 		for (const auto& it : line) {
 			if (it.tab) {
@@ -1700,7 +1784,7 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 		} else {
 			x -= hangL;
 			if (!hasTab) {
-				const int wordGaps = line.size() > 1 ? static_cast<int>(line.size()) - 1 : 0;
+				const int wordGaps = lineWordGaps;
 				const float extra = avail - usedDesired + hangL + hangR;
 				float wordUse = 0.f;
 				if (wordGaps > 0 && std::fabs(extra) > 1e-6f) {
@@ -1765,14 +1849,16 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 					std::string chunk;
 					entt::entity chunkStyle = entt::null;
 					float chunkW = 0.f;
+					bool prevSpace = false;
 					while (i < line.size() && !line[i].tab) {
-						if (!chunk.empty()) {
+						if (!chunk.empty() && prevSpace) {
 							chunk += ' ';
 							chunkW += spaceW;
 						}
 						chunk += line[i].text;
 						chunkW += line[i].width;
 						chunkStyle = line[i].style;
+						prevSpace = line[i].spaceAfter;
 						++i;
 					}
 					if (stop && !stop->leader.empty() && dest > from + 1e-4f) {
@@ -1819,7 +1905,7 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 				}
 				placeText(ecs, cx, ctx.page, x, ctx.cursorY, line[i].text, vis, sizeLocal,
 						  defaultFont, measure, line[i].style, storyBlock, ctx.pose);
-				x += line[i].width + spaceW;
+				x += line[i].width + (line[i].spaceAfter ? spaceW : 0.f);
 				++placed;
 				++i;
 			}
@@ -1828,24 +1914,20 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 			firstLine = false;
 			return;
 		}
-		auto glueSpace = [](const std::string& next) {
-			if (next.empty()) {
-				return false;
-			}
-			const unsigned char c = static_cast<unsigned char>(next.front());
-			return c != '.' && c != ',' && c != ';' && c != ':' && c != '!' && c != '?' &&
-				   c != ')' && c != ']' && c != '}' && c != '\'' && c != '"';
-		};
 		if (std::fabs(extraGap) > 1e-5f || std::fabs(letterTrack) > 1e-5f) {
 			for (size_t i = 0; i < line.size(); ++i) {
 				placeText(ecs, cx, ctx.page, x, ctx.cursorY, line[i].text, vis, sizeLocal,
 						  defaultFont, measure, line[i].style, storyBlock, ctx.pose, letterTrack);
-				x += line[i].width + letterPad(line[i]) + spaceW + extraGap;
+				x += line[i].width + letterPad(line[i]);
+				if (i + 1 < line.size() && line[i].spaceAfter) {
+					x += spaceW + extraGap;
+				}
 				++placed;
 			}
 		} else {
 			std::string acc;
 			entt::entity accStyle = line.front().style;
+			bool needSpace = false;
 			auto emitAcc = [&]() {
 				if (acc.empty()) {
 					return;
@@ -1861,15 +1943,17 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 			for (size_t i = 0; i < line.size(); ++i) {
 				if (line[i].style != accStyle) {
 					emitAcc();
-					if (glueSpace(line[i].text)) {
+					if (needSpace) {
 						x += spaceW;
+						needSpace = false;
 					}
 					accStyle = line[i].style;
 				}
-				if (!acc.empty()) {
+				if (!acc.empty() && needSpace) {
 					acc += ' ';
 				}
 				acc += line[i].text;
+				needSpace = line[i].spaceAfter;
 			}
 			emitAcc();
 		}
@@ -2028,9 +2112,14 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 				flushItem();
 				LineItem tab;
 				tab.tab = true;
+				tab.spaceAfter = false;
 				tab.style = a.style;
 				line.push_back(tab);
 				continue;
+			}
+			if (open && item.style != a.style) {
+				item.spaceAfter = false;
+				flushItem();
 			}
 			if (!open) {
 				item.text = a.text;
@@ -2040,6 +2129,7 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 				item.em = a.em;
 				item.hangL = a.hangL;
 				item.hangR = a.hangR;
+				item.spaceAfter = false;
 				open = true;
 			} else {
 				item.text += a.text;
@@ -2055,6 +2145,7 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 					item.glyphs += 1;
 					item.hangR = vis.opticalMargin ? 0.7f * a.hyphenW : 0.f;
 				}
+				item.spaceAfter = a.spaceAfter;
 				flushItem();
 			}
 		}
@@ -2099,10 +2190,10 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 			int fitNow = static_cast<int>(std::floor(
 				(ctx.contentBottom - ctx.cursorY) / std::max(leadLocal, 0.0001f) + 1e-4f));
 			fitNow = std::max(fitNow, 0);
-			if (fitNow == 0 && ctx.usingFrames && ctx.fixedChain &&
+			if (fitNow == 0 && ctx.usingFrames && !ctx.topSeated &&
 				ctx.cursorY <= ctx.frameY + ctx.insetT + 1e-4f &&
 				ctx.contentBottom - ctx.cursorY >= sizeLocal * 0.7f) {
-				// A fixed layout's first line sits by its ascent, not its leading:
+				// A text frame's first line sits by its ascent, not its leading:
 				// a short frame still shows a line whose leading is taller than the frame.
 				fitNow = 1;
 			}
@@ -3655,6 +3746,10 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 	(void)opts.streamCsvRegistry;
 	(void)opts.csvRowsPerPage;
 	return placed;
+}
+
+void hydrateStyleNames(MEcs& ecs) {
+	fillStoryStyleNames(ecs);
 }
 
 } // namespace layout

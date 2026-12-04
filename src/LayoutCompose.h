@@ -43,6 +43,14 @@ struct ComposeOptions {
 void ensureDefaultStylesheet(MEcs& ecs, const ComposeOptions& opts);
 
 /**
+ * @brief Populate runtime style/flow names and paint RGBA caches after loading a `.rig`.
+ * @details `rig.meta.named` carries display names on the entity (`MEcs::entityName`),
+ * not duplicated inside the layout/story component JSON. Call after deserializing
+ * a document (also invoked automatically by `composeDocument`).
+ */
+void hydrateStyleNames(MEcs& ecs);
+
+/**
  * @brief Bake story flows into placed `CText` (and simple table / image runs) on pages.
  * @details Runs in Setup / on demand - not every frame. Packet-relative
  * `CAssetRef` paths resolve against @p opts.packetRoot.
