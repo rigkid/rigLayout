@@ -19,18 +19,18 @@ namespace rigkit {
 namespace layout {
 namespace {
 
-using project::addSerializer;
-using project::entityIdString;
-using project::ordered_json;
 using detail::enumIndex;
 using detail::enumName;
 using detail::writeEntity;
 using detail::writeIfChanged;
 using detail::writeIfNotEmpty;
+using project::addSerializer;
+using project::entityIdString;
+using project::ordered_json;
 
 struct LayoutTag {};
 
-constexpr const char* kMasterSides[] = {"left",  "right", "single", "back",
+constexpr const char* kMasterSides[] = {"left",	 "right", "single", "back",
 										"spine", "front", "flap",	"bind"};
 constexpr const char* kAlignments[] = {"left", "center", "right", "justify"};
 constexpr const char* kTabAligns[] = {"left", "center", "right", "decimal"};
@@ -256,8 +256,8 @@ bool serializeParagraphStyle(entt::registry& reg, entt::entity e, ordered_json& 
 
 bool deserializeParagraphStyle(entt::registry& reg, entt::entity e, const ordered_json& j) {
 	ecs::CLayoutParagraphStyle s;
-	detail::stageRef<LayoutTag, ecs::CLayoutParagraphStyle, &ecs::CLayoutParagraphStyle::storyStyle>(
-		reg, e, j, "storyStyle");
+	detail::stageRef<LayoutTag, ecs::CLayoutParagraphStyle,
+					 &ecs::CLayoutParagraphStyle::storyStyle>(reg, e, j, "storyStyle");
 	detail::stageRef<LayoutTag, ecs::CLayoutParagraphStyle, &ecs::CLayoutParagraphStyle::basedOn>(
 		reg, e, j, "basedOn");
 	detail::stageRef<LayoutTag, ecs::CLayoutParagraphStyle, &ecs::CLayoutParagraphStyle::font>(
@@ -283,8 +283,7 @@ bool deserializeParagraphStyle(entt::registry& reg, entt::entity e, const ordere
 	s.hyphenate = j.value("hyphenate", s.hyphenate);
 	s.alignToBaselineGrid = j.value("alignToBaselineGrid", s.alignToBaselineGrid);
 	s.baselineGridFirstLineOnly = j.value("baselineGridFirstLineOnly", s.baselineGridFirstLineOnly);
-	s.lastLineAlignment =
-		enumIndex(j.value("lastLineAlignment", std::string("left")), kAlignments);
+	s.lastLineAlignment = enumIndex(j.value("lastLineAlignment", std::string("left")), kAlignments);
 	s.alignment = enumIndex(j.value("alignment", std::string("left")), kAlignments);
 	if (j.contains("grepStyles") && j["grepStyles"].is_array()) {
 		for (const auto& rule : j["grepStyles"]) {
@@ -351,8 +350,8 @@ bool serializeCharacterStyle(entt::registry& reg, entt::entity e, ordered_json& 
 
 bool deserializeCharacterStyle(entt::registry& reg, entt::entity e, const ordered_json& j) {
 	ecs::CLayoutCharacterStyle s;
-	detail::stageRef<LayoutTag, ecs::CLayoutCharacterStyle, &ecs::CLayoutCharacterStyle::storyStyle>(
-		reg, e, j, "storyStyle");
+	detail::stageRef<LayoutTag, ecs::CLayoutCharacterStyle,
+					 &ecs::CLayoutCharacterStyle::storyStyle>(reg, e, j, "storyStyle");
 	detail::stageRef<LayoutTag, ecs::CLayoutCharacterStyle, &ecs::CLayoutCharacterStyle::basedOn>(
 		reg, e, j, "basedOn");
 	detail::stageRef<LayoutTag, ecs::CLayoutCharacterStyle, &ecs::CLayoutCharacterStyle::font>(
@@ -400,9 +399,9 @@ bool serializeFrameChain(entt::registry& reg, entt::entity e, ordered_json& j) {
 bool deserializeFrameChain(entt::registry& reg, entt::entity e, const ordered_json& j) {
 	ecs::CLayoutFrameChain c;
 	detail::stageRef<LayoutTag, ecs::CLayoutFrameChain, &ecs::CLayoutFrameChain::story>(reg, e, j,
-																					   "story");
+																						"story");
 	detail::stageRef<LayoutTag, ecs::CLayoutFrameChain, &ecs::CLayoutFrameChain::master>(reg, e, j,
-																						"master");
+																						 "master");
 	if (j.contains("frames") && j["frames"].is_array()) {
 		for (const auto& f : j["frames"]) {
 			if (!f.is_string()) {
@@ -825,6 +824,132 @@ bool deserializeCoverDocument(entt::registry& reg, entt::entity e, const ordered
 	return true;
 }
 
+bool serializeParagraphOverride(entt::registry& reg, entt::entity e, ordered_json& j) {
+	if (!reg.all_of<ecs::CParagraphOverride>(e)) {
+		return false;
+	}
+	const auto& o = reg.get<ecs::CParagraphOverride>(e);
+	if (o.mask == 0) {
+		return false;
+	}
+	j["mask"] = o.mask;
+	const uint32_t m = o.mask;
+	if (m & ecs::CParagraphOverride::Font) {
+		writeEntity(j, "font", o.font);
+	}
+	if (m & ecs::CParagraphOverride::FontSize) {
+		j["fontSize"] = o.fontSize;
+	}
+	if (m & ecs::CParagraphOverride::Leading) {
+		j["leading"] = o.leading;
+	}
+	if (m & ecs::CParagraphOverride::Alignment) {
+		if (const char* name = enumName(o.alignment, kAlignments)) {
+			j["alignment"] = name;
+		}
+	}
+	if (m & ecs::CParagraphOverride::SpaceBefore) {
+		j["spaceBefore"] = o.spaceBefore;
+	}
+	if (m & ecs::CParagraphOverride::SpaceAfter) {
+		j["spaceAfter"] = o.spaceAfter;
+	}
+	if (m & ecs::CParagraphOverride::FirstIndent) {
+		j["firstLineIndent"] = o.firstLineIndent;
+	}
+	if (m & ecs::CParagraphOverride::LeftIndent) {
+		j["leftIndent"] = o.leftIndent;
+	}
+	if (m & ecs::CParagraphOverride::RightIndent) {
+		j["rightIndent"] = o.rightIndent;
+	}
+	if (m & ecs::CParagraphOverride::Tracking) {
+		j["tracking"] = o.tracking;
+	}
+	if (m & ecs::CParagraphOverride::WordSpacing) {
+		j["wordSpacingMin"] = o.wordSpacingMin;
+		j["wordSpacingDesired"] = o.wordSpacingDesired;
+		j["wordSpacingMax"] = o.wordSpacingMax;
+	}
+	if (m & ecs::CParagraphOverride::LetterSpacing) {
+		j["letterSpacingMin"] = o.letterSpacingMin;
+		j["letterSpacingMax"] = o.letterSpacingMax;
+	}
+	if (m & ecs::CParagraphOverride::OpticalMargin) {
+		j["opticalMargin"] = o.opticalMargin;
+	}
+	if (m & ecs::CParagraphOverride::LastLine) {
+		if (const char* name = enumName(o.lastLineAlignment, kAlignments)) {
+			j["lastLineAlignment"] = name;
+		}
+	}
+	if (m & ecs::CParagraphOverride::BaselineGrid) {
+		j["alignToBaselineGrid"] = o.alignToBaselineGrid;
+		j["baselineGridFirstLineOnly"] = o.baselineGridFirstLineOnly;
+	}
+	if (m & ecs::CParagraphOverride::Color) {
+		j["rgba"] = ordered_json::array({o.rgba.r, o.rgba.g, o.rgba.b, o.rgba.a});
+	}
+	if ((m & ecs::CParagraphOverride::Tabs) && !o.tabStops.empty()) {
+		auto tabs = ordered_json::array();
+		for (const auto& t : o.tabStops) {
+			ordered_json stop;
+			stop["position"] = t.position;
+			if (const char* name = enumName(t.alignment, kTabAligns)) {
+				stop["align"] = name;
+			}
+			if (!t.alignOn.empty() && t.alignOn != ".") {
+				stop["alignOn"] = t.alignOn;
+			}
+			writeIfNotEmpty(stop, "leader", t.leader);
+			tabs.push_back(std::move(stop));
+		}
+		j["tabStops"] = std::move(tabs);
+	}
+	return true;
+}
+
+bool deserializeParagraphOverride(entt::registry& reg, entt::entity e, const ordered_json& j) {
+	ecs::CParagraphOverride o;
+	o.mask = j.value("mask", 0u);
+	detail::stageRef<LayoutTag, ecs::CParagraphOverride, &ecs::CParagraphOverride::font>(reg, e, j,
+																						 "font");
+	o.fontSize = j.value("fontSize", o.fontSize);
+	o.leading = j.value("leading", o.leading);
+	o.alignment = enumIndex(j.value("alignment", std::string("left")), kAlignments);
+	o.spaceBefore = j.value("spaceBefore", o.spaceBefore);
+	o.spaceAfter = j.value("spaceAfter", o.spaceAfter);
+	o.firstLineIndent = j.value("firstLineIndent", o.firstLineIndent);
+	o.leftIndent = j.value("leftIndent", o.leftIndent);
+	o.rightIndent = j.value("rightIndent", o.rightIndent);
+	o.tracking = j.value("tracking", o.tracking);
+	o.wordSpacingMin = j.value("wordSpacingMin", o.wordSpacingMin);
+	o.wordSpacingDesired = j.value("wordSpacingDesired", o.wordSpacingDesired);
+	o.wordSpacingMax = j.value("wordSpacingMax", o.wordSpacingMax);
+	o.letterSpacingMin = j.value("letterSpacingMin", o.letterSpacingMin);
+	o.letterSpacingMax = j.value("letterSpacingMax", o.letterSpacingMax);
+	o.opticalMargin = j.value("opticalMargin", o.opticalMargin);
+	o.lastLineAlignment = enumIndex(j.value("lastLineAlignment", std::string("left")), kAlignments);
+	o.alignToBaselineGrid = j.value("alignToBaselineGrid", o.alignToBaselineGrid);
+	o.baselineGridFirstLineOnly = j.value("baselineGridFirstLineOnly", o.baselineGridFirstLineOnly);
+	if (j.contains("rgba") && j["rgba"].is_array() && j["rgba"].size() >= 4) {
+		o.rgba = {j["rgba"][0].get<float>(), j["rgba"][1].get<float>(), j["rgba"][2].get<float>(),
+				  j["rgba"][3].get<float>()};
+	}
+	if (j.contains("tabStops") && j["tabStops"].is_array()) {
+		for (const auto& stop : j["tabStops"]) {
+			ecs::STabStop t;
+			t.position = stop.value("position", 0.f);
+			t.alignment = enumIndex(stop.value("align", std::string("left")), kTabAligns);
+			t.alignOn = stop.value("alignOn", std::string("."));
+			t.leader = stop.value("leader", std::string());
+			o.tabStops.push_back(std::move(t));
+		}
+	}
+	reg.emplace_or_replace<ecs::CParagraphOverride>(e, std::move(o));
+	return true;
+}
+
 } // namespace
 
 void clearPendingRefs(entt::registry& reg) {
@@ -846,6 +971,9 @@ void registerSerializers(project::ComponentSerializerRegistry& registry) {
 	addSerializer<ecs::CLayoutParagraphStyle>(registry, "LayoutParagraphStyle",
 											  "rig.layout.paragraph_style", serializeParagraphStyle,
 											  deserializeParagraphStyle);
+	addSerializer<ecs::CParagraphOverride>(
+		registry, "ParagraphOverride", "rig.layout.paragraph_override", serializeParagraphOverride,
+		deserializeParagraphOverride);
 	addSerializer<ecs::CLayoutCharacterStyle>(registry, "LayoutCharacterStyle",
 											  "rig.layout.character_style", serializeCharacterStyle,
 											  deserializeCharacterStyle);

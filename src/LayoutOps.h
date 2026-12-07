@@ -21,6 +21,14 @@ class MEcs;
 
 namespace layout {
 
+/**
+ * @brief Resolved paragraph visuals, including local overrides on @p block.
+ * @details @p block may be null. The style chain is `storyStyle`; a
+ * `CParagraphOverride` on the paragraph replaces the fields it names.
+ */
+ecs::CLayoutParagraphStyle paragraphVisual(MEcs& ecs, entt::entity storyStyle,
+										   entt::entity block = entt::null);
+
 const ecs::CLayoutGrid* findLayoutGrid(MEcs& ecs);
 void collectSnapTargets(MEcs& ecs, entt::entity page, std::vector<float>& xs,
 						std::vector<float>& ys);

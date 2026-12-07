@@ -284,7 +284,68 @@ bool applyPaintRgba(MEcs& ecs, entt::entity paint, glm::vec4& rgba) {
 	return true;
 }
 
-ecs::CLayoutParagraphStyle resolveParagraphVisual(MEcs& ecs, entt::entity storyStyle) {
+void applyParagraphOverride(ecs::CLayoutParagraphStyle& out, const ecs::CParagraphOverride& o) {
+	const uint32_t m = o.mask;
+	if (m & ecs::CParagraphOverride::Font) {
+		out.font = o.font;
+	}
+	if (m & ecs::CParagraphOverride::FontSize) {
+		out.fontSize = o.fontSize;
+	}
+	if (m & ecs::CParagraphOverride::Leading) {
+		out.leading = o.leading;
+	}
+	if (m & ecs::CParagraphOverride::Alignment) {
+		out.alignment = o.alignment;
+	}
+	if (m & ecs::CParagraphOverride::SpaceBefore) {
+		out.spaceBefore = o.spaceBefore;
+	}
+	if (m & ecs::CParagraphOverride::SpaceAfter) {
+		out.spaceAfter = o.spaceAfter;
+	}
+	if (m & ecs::CParagraphOverride::FirstIndent) {
+		out.firstLineIndent = o.firstLineIndent;
+	}
+	if (m & ecs::CParagraphOverride::LeftIndent) {
+		out.leftIndent = o.leftIndent;
+	}
+	if (m & ecs::CParagraphOverride::RightIndent) {
+		out.rightIndent = o.rightIndent;
+	}
+	if (m & ecs::CParagraphOverride::Tracking) {
+		out.tracking = o.tracking;
+	}
+	if (m & ecs::CParagraphOverride::WordSpacing) {
+		out.wordSpacingMin = o.wordSpacingMin;
+		out.wordSpacingDesired = o.wordSpacingDesired;
+		out.wordSpacingMax = o.wordSpacingMax;
+	}
+	if (m & ecs::CParagraphOverride::LetterSpacing) {
+		out.letterSpacingMin = o.letterSpacingMin;
+		out.letterSpacingMax = o.letterSpacingMax;
+	}
+	if (m & ecs::CParagraphOverride::OpticalMargin) {
+		out.opticalMargin = o.opticalMargin;
+	}
+	if (m & ecs::CParagraphOverride::LastLine) {
+		out.lastLineAlignment = o.lastLineAlignment;
+	}
+	if (m & ecs::CParagraphOverride::BaselineGrid) {
+		out.alignToBaselineGrid = o.alignToBaselineGrid;
+		out.baselineGridFirstLineOnly = o.baselineGridFirstLineOnly;
+	}
+	if (m & ecs::CParagraphOverride::Color) {
+		out.paint = entt::null;
+		out.rgba = o.rgba;
+	}
+	if (m & ecs::CParagraphOverride::Tabs) {
+		out.tabStops = o.tabStops;
+	}
+}
+
+ecs::CLayoutParagraphStyle resolveParagraphVisual(MEcs& ecs, entt::entity storyStyle,
+												  entt::entity block = entt::null) {
 	ecs::CLayoutParagraphStyle out;
 	out.fontSize = 10.f;
 	out.leading = 13.f;
@@ -306,6 +367,10 @@ ecs::CLayoutParagraphStyle resolveParagraphVisual(MEcs& ecs, entt::entity storyS
 			out, ecs.getComponent<ecs::CLayoutParagraphStyle>(chain[static_cast<size_t>(i)]));
 	}
 	applyPaintRgba(ecs, out.paint, out.rgba);
+	if (block != entt::null && ecs.registry().valid(block) &&
+		ecs.hasComponent<ecs::CParagraphOverride>(block)) {
+		applyParagraphOverride(out, ecs.getComponent<ecs::CParagraphOverride>(block));
+	}
 	return out;
 }
 
@@ -1739,8 +1804,7 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 				++lineWordGaps;
 			}
 		}
-		const float usedDesired =
-			used + (desiredSpace - spaceW) * static_cast<float>(lineWordGaps);
+		const float usedDesired = used + (desiredSpace - spaceW) * static_cast<float>(lineWordGaps);
 		bool hasTab = false;
 		for (const auto& it : line) {
 			if (it.tab) {
@@ -2344,8 +2408,8 @@ int countWrappedLines(MEcs& ecs, ComposeContext& cx, TextMeasure* measure, float
 
 float estimateParagraphHeight(MEcs& ecs, ComposeContext& cx, TextMeasure* measure, float contentW,
 							  const std::string& unit, const ecs::CStoryParagraph& para,
-							  entt::entity defaultFont, int listIndexHint) {
-	auto vis = resolveParagraphVisual(ecs, para.style);
+							  entt::entity block, entt::entity defaultFont, int listIndexHint) {
+	auto vis = resolveParagraphVisual(ecs, para.style, block);
 	float sizeLocal = vis.fontSize;
 	float leadLocal = vis.leading;
 	float spaceBefore = vis.spaceBefore;
@@ -2395,7 +2459,7 @@ float estimateSectionHeight(MEcs& ecs, ComposeContext& cx, TextMeasure* measure,
 			if (emptyRuns) {
 				continue;
 			}
-			total += estimateParagraphHeight(ecs, cx, measure, ctx.contentW, unit, para,
+			total += estimateParagraphHeight(ecs, cx, measure, ctx.contentW, unit, para, block,
 											 defaultFont, static_cast<int>(i) + 1);
 		} else if (ecs.hasComponent<ecs::CStoryImage>(block)) {
 			const auto& img = ecs.getComponent<ecs::CStoryImage>(block);
@@ -2428,6 +2492,10 @@ float estimateSectionHeight(MEcs& ecs, ComposeContext& cx, TextMeasure* measure,
 }
 
 } // namespace
+
+ecs::CLayoutParagraphStyle paragraphVisual(MEcs& ecs, entt::entity storyStyle, entt::entity block) {
+	return resolveParagraphVisual(ecs, storyStyle, block);
+}
 
 entt::entity ensureFontAsset(MEcs& ecs, const std::string& path) {
 	if (path.empty()) {
@@ -2750,7 +2818,7 @@ int stampChromeFlow(MEcs& ecs, ComposeContext& cx, TextMeasure* measure, entt::e
 			continue;
 		}
 		const auto& para = ecs.getComponent<ecs::CStoryParagraph>(block);
-		auto vis = resolveParagraphVisual(ecs, para.style);
+		auto vis = resolveParagraphVisual(ecs, para.style, block);
 		float size = vis.fontSize;
 		float lead = vis.leading;
 		float before = vis.spaceBefore;
@@ -3134,7 +3202,7 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 			const auto block = blocks[bi];
 			if (ecs.hasComponent<ecs::CStoryParagraph>(block)) {
 				const auto& para = ecs.getComponent<ecs::CStoryParagraph>(block);
-				auto vis = resolveParagraphVisual(ecs, para.style);
+				auto vis = resolveParagraphVisual(ecs, para.style, block);
 				float sizeLocal = vis.fontSize;
 				float leadLocal = vis.leading;
 				float spaceBefore = vis.spaceBefore;
@@ -3172,8 +3240,9 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 						const float remaining = ctx.contentBottom - ctx.cursorY;
 						const float pageBody =
 							std::max(0.f, ctx.contentBottom - ctx.spec.marginTop);
-						float need = estimateParagraphHeight(ecs, cx, &measure, ctx.contentW, unit,
-															 para, defaultFont, listIndex + 1);
+						float need =
+							estimateParagraphHeight(ecs, cx, &measure, ctx.contentW, unit, para,
+													block, defaultFont, listIndex + 1);
 						const bool keepPair =
 							bi + 1 < blocks.size() &&
 							(styleKeepWithNext(block) || styleKeepWithPrevious(blocks[bi + 1]));
@@ -3185,7 +3254,7 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 									nextNeed, estimateParagraphHeight(
 												  ecs, cx, &measure, ctx.contentW, unit,
 												  ecs.getComponent<ecs::CStoryParagraph>(next),
-												  defaultFont, listIndex + 1));
+												  next, defaultFont, listIndex + 1));
 							}
 							need += nextNeed;
 						}
@@ -3230,8 +3299,8 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 				if (bi + 1 < blocks.size() && styleKeepWithPrevious(blocks[bi + 1])) {
 					captionNeed = estimateParagraphHeight(
 						ecs, cx, &measure, ctx.contentW, unit,
-						ecs.getComponent<ecs::CStoryParagraph>(blocks[bi + 1]), defaultFont,
-						listIndex + 1);
+						ecs.getComponent<ecs::CStoryParagraph>(blocks[bi + 1]), blocks[bi + 1],
+						defaultFont, listIndex + 1);
 				}
 				if (ctx.full(h + gap + captionNeed)) {
 					ctx.overflow();
