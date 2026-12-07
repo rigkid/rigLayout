@@ -21,6 +21,7 @@ add_library(${PACK_NAME} STATIC
 	src/LayoutOpsImages.cpp
 	src/LayoutSerializers.cpp
 	src/LayoutSerializers.h
+	src/SerializerHelpers.h
 	src/StorySerializers.cpp
 	src/StorySerializers.h
 )

@@ -90,7 +90,18 @@ std::string TextMeasure::resolvePath(MEcs& ecs, entt::entity font) const {
 		return {};
 	}
 	const auto& ref = ecs.getComponent<ecs::CAssetRef>(font);
-	return resolveFontFilePath(ref.path, m_packetRoot);
+	if (ref.path.empty()) {
+		return {};
+	}
+	// Path resolution hits the filesystem; the page reader asks for the same
+	// faces every frame, so cache the resolved path on the measure.
+	auto it = m_resolvedPaths.find(ref.path);
+	if (it != m_resolvedPaths.end()) {
+		return it->second;
+	}
+	std::string resolved = resolveFontFilePath(ref.path, m_packetRoot);
+	m_resolvedPaths.emplace(ref.path, resolved);
+	return resolved;
 }
 
 VarFont::Face* TextMeasure::faceFor(const std::string& path) {

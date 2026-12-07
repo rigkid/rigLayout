@@ -60,6 +60,7 @@ class TextMeasure {
 
 	std::string m_packetRoot;
 	std::unordered_map<std::string, VarFont::Face*> m_faces;
+	mutable std::unordered_map<std::string, std::string> m_resolvedPaths;
 };
 
 } // namespace layout
