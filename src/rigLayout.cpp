@@ -7,8 +7,6 @@
 #include "ecs/MEcs.h"
 #include "LayoutSerializers.h"
 #include "StorySerializers.h"
-#include "rigProject.h"
-
 namespace rigkit {
 
 rigLayout::rigLayout() : IPack("rigLayout") {
@@ -33,13 +31,9 @@ void rigLayout::setup() {
 	// transient engine state: component types only, never named in the catalog.
 	ecs->registerComponent<layout::CLayoutTextVariable>("LayoutTextVariable", true);
 	ecs->registerComponent<layout::CLayoutMasterSource>("LayoutMasterSource", true);
-	if (auto* doc = getPack<rigProject>("rigProject")) {
-		layout::registerSerializers(doc->serializer().registry());
-		story::registerSerializers(doc->serializer().registry());
-		spdlog::info("[rigLayout] registered layout + story codecs on rigProject");
-	} else {
-		spdlog::warn("[rigLayout] rigProject not loaded - layout/story .rig codecs skipped");
-	}
+	layout::registerSerializers(ecs->serializers());
+	story::registerSerializers(ecs->serializers());
+	spdlog::info("[rigLayout] registered layout + story codecs");
 	spdlog::info("[rigLayout] ready (call compose() after import)");
 }
 

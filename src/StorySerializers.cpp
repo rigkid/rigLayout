@@ -1,6 +1,6 @@
 #include "StorySerializers.h"
 
-#include "AddSerializer.h"
+#include "ecs/AddSerializer.h"
 #include "CStory.h"
 #include "ProjectJson.h"
 #include "SerializerHelpers.h"
@@ -13,14 +13,14 @@ namespace rigkit {
 namespace story {
 namespace {
 
-using project::addSerializer;
-using project::entityIdString;
-using project::ordered_json;
 using layout::detail::enumIndex;
 using layout::detail::enumName;
 using layout::detail::writeEntity;
 using layout::detail::writeIfChanged;
 using layout::detail::writeIfNotEmpty;
+using project::addSerializer;
+using project::entityIdString;
+using project::ordered_json;
 
 struct StoryTag {};
 

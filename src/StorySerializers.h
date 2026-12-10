@@ -3,12 +3,12 @@
 #include <entt/entt.hpp>
 #include <string>
 #include <unordered_map>
-#include "ComponentSerializerRegistry.h"
+#include "ecs/ComponentSerializerRegistry.h"
 
 namespace rigkit {
 namespace story {
 
-/** @brief Register story codecs on a rigProject registry. */
+/** @brief Register story codecs on `ecs->serializers()`. */
 void registerSerializers(project::ComponentSerializerRegistry& registry);
 
 /// Drop any staged story entity refs left on @p reg (call at load start).

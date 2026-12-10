@@ -15,7 +15,7 @@
 #include <string>
 #include <unordered_map>
 
-#include "ComponentSerializerRegistry.h"
+#include "ecs/ComponentSerializerRegistry.h"
 
 namespace rigkit {
 namespace layout {

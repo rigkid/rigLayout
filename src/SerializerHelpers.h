@@ -7,14 +7,14 @@
  * write helpers. Included only by LayoutSerializers.cpp and StorySerializers.cpp.
  */
 
-#include <entt/entt.hpp>
 #include <cstddef>
+#include <entt/entt.hpp>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
 
-#include "EntityIdRemap.h"
+#include "ecs/EntityIdRemap.h"
 #include "ProjectJson.h"
 
 namespace rigkit {
@@ -36,8 +36,7 @@ struct PendingRef {
 
 /// Refs staged by one load. Lives in the loading registry's context (per registry,
 /// never process-wide). Tag distinguishes layout vs story lists on the same ECS.
-template <typename Tag>
-struct PendingRefList {
+template <typename Tag> struct PendingRefList {
 	std::vector<PendingRef> refs;
 };
 
@@ -61,8 +60,7 @@ inline void writeIfNotEmpty(ordered_json& j, const char* key, const std::string&
 }
 
 template <size_t N>
-const char* enumName(int value, const char* const (&names)[N],
-					 const char* fallback = nullptr) {
+const char* enumName(int value, const char* const (&names)[N], const char* fallback = nullptr) {
 	if (value >= 0 && static_cast<size_t>(value) < N && names[value] != nullptr) {
 		return names[value];
 	}
@@ -91,20 +89,19 @@ void pushPending(entt::registry& reg, entt::entity owner, std::string id, size_t
 }
 
 /// Stage a component member pointer: @c Comp::*Member = target.
-template <typename Tag, typename Comp, entt::entity Comp::*Member>
+template <typename Tag, typename Comp, entt::entity Comp::* Member>
 void stageRef(entt::registry& reg, entt::entity owner, const ordered_json& j, const char* key) {
 	if (!j.contains(key) || !j[key].is_string()) {
 		return;
 	}
 	const std::string id = j[key].get<std::string>();
-	pushPending<Tag>(
-		reg, owner, id, 0, 0,
-		[](entt::registry& r, entt::entity o, entt::entity target, size_t, size_t) {
-			if (!r.valid(o) || !r.all_of<Comp>(o)) {
-				return;
-			}
-			r.get<Comp>(o).*Member = target;
-		});
+	pushPending<Tag>(reg, owner, id, 0, 0,
+					 [](entt::registry& r, entt::entity o, entt::entity target, size_t, size_t) {
+						 if (!r.valid(o) || !r.all_of<Comp>(o)) {
+							 return;
+						 }
+						 r.get<Comp>(o).*Member = target;
+					 });
 }
 
 /// Stage with a custom apply (paint+rgba, vector slots, etc.).
@@ -145,8 +142,7 @@ void resolvePendingRefs(entt::registry& reg,
 	reg.ctx().erase<PendingRefList<Tag>>();
 }
 
-template <typename Tag>
-void clearPendingRefs(entt::registry& reg) {
+template <typename Tag> void clearPendingRefs(entt::registry& reg) {
 	reg.ctx().erase<PendingRefList<Tag>>();
 }
 

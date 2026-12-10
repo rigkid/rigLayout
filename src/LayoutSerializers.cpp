@@ -1,6 +1,6 @@
 #include "LayoutSerializers.h"
 
-#include "AddSerializer.h"
+#include "ecs/AddSerializer.h"
 #include "CBookBinding.h"
 #include "CBookPublication.h"
 #include "CColor.h"
