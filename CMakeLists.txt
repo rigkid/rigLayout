@@ -8,6 +8,11 @@ add_library(${PACK_NAME} STATIC
 	src/rigLayout.h
 	src/LayoutCompose.cpp
 	src/LayoutCompose.h
+	src/LayoutComposeInternal.h
+	src/LayoutComposeMasters.cpp
+	src/LayoutComposePlace.cpp
+	src/LayoutComposeStyles.cpp
+	src/LayoutComposeWrap.cpp
 	src/LayoutCover.cpp
 	src/LayoutCover.h
 	src/LayoutHyphen.cpp
