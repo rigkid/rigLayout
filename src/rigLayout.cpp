@@ -5,6 +5,8 @@
 
 #include "core/RigKitEngine.h"
 #include "ecs/MEcs.h"
+#include "LayoutConditions.h"
+#include "LayoutCompose.h"
 #include "LayoutSerializers.h"
 #include "StorySerializers.h"
 namespace rigkit {
@@ -46,7 +48,16 @@ int rigLayout::compose() {
 	if (!ecs) {
 		return 0;
 	}
-	return layout::composeDocument(*ecs, m_opts);
+	layout::SolveOptions pre;
+	pre.skipShrink = true;
+	layout::solveDocumentConditions(*ecs, pre);
+	const int placed = layout::composeDocument(*ecs, m_opts);
+	if (layout::documentHasShrinkConditions(*ecs)) {
+		layout::SolveOptions post;
+		post.shrinkOnly = true;
+		layout::solveDocumentConditions(*ecs, post);
+	}
+	return placed;
 }
 
 } // namespace rigkit

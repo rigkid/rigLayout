@@ -19,6 +19,7 @@
 #include "CTransient.h"
 #include "DocumentEnvelope.h"
 #include "LayoutCompose.h"
+#include "LayoutGrid.h"
 #include "LayoutLayers.h"
 #include "LayoutMeasure.h"
 #include "rig/pages.h"
@@ -47,62 +48,49 @@ void collectSnapTargets(MEcs& ecs, entt::entity page, std::vector<float>& xs,
 	if (page == entt::null || !ecs.hasComponent<ecs::CPage>(page)) {
 		return;
 	}
-	const auto& sheet = ecs.getComponent<ecs::CPage>(page);
-	xs.push_back(0.f);
-	xs.push_back(sheet.width);
-	xs.push_back(sheet.marginLeft);
-	xs.push_back(sheet.width - sheet.marginRight);
-	ys.push_back(0.f);
-	ys.push_back(sheet.height);
-	ys.push_back(sheet.marginTop);
-	ys.push_back(sheet.height - sheet.marginBottom);
-	// Bleed edges sit outside the trim: negative offsets and width/height plus bleed.
-	if (sheet.bleedLeft > 0.f) {
-		xs.push_back(-sheet.bleedLeft);
+	const auto metrics = computePageGrid(ecs, page);
+	xs.push_back(metrics.trim.x);
+	xs.push_back(metrics.trim.right());
+	xs.push_back(metrics.margin.x);
+	xs.push_back(metrics.margin.right());
+	ys.push_back(metrics.trim.y);
+	ys.push_back(metrics.trim.bottom());
+	ys.push_back(metrics.margin.y);
+	ys.push_back(metrics.margin.bottom());
+	if (metrics.bleed.x < metrics.trim.x - 1e-4f) {
+		xs.push_back(metrics.bleed.x);
 	}
-	if (sheet.bleedRight > 0.f) {
-		xs.push_back(sheet.width + sheet.bleedRight);
+	if (metrics.bleed.right() > metrics.trim.right() + 1e-4f) {
+		xs.push_back(metrics.bleed.right());
 	}
-	if (sheet.bleedTop > 0.f) {
-		ys.push_back(-sheet.bleedTop);
+	if (metrics.bleed.y < metrics.trim.y - 1e-4f) {
+		ys.push_back(metrics.bleed.y);
 	}
-	if (sheet.bleedBottom > 0.f) {
-		ys.push_back(sheet.height + sheet.bleedBottom);
+	if (metrics.bleed.bottom() > metrics.trim.bottom() + 1e-4f) {
+		ys.push_back(metrics.bleed.bottom());
 	}
-	if (const auto* grid = findLayoutGrid(ecs)) {
-		const int cols = std::max(1, grid->columns);
-		const float inner = std::max(0.f, sheet.width - sheet.marginLeft - sheet.marginRight);
-		const float gutter =
-			(sheet.unit == "mm") ? grid->gutter * 25.4f / 72.f : grid->gutter / 72.f;
-		const float gutters = gutter * static_cast<float>(cols - 1);
-		const float colW = std::max(0.001f, (inner - gutters) / static_cast<float>(cols));
-		float x = sheet.marginLeft;
-		for (int i = 0; i <= cols; ++i) {
-			xs.push_back(x);
-			if (i < cols) {
-				x += colW;
-				if (i + 1 < cols) {
-					xs.push_back(x);
-					x += gutter;
-				}
+	for (int i = 0; i <= metrics.cols; ++i) {
+		const float x =
+			(i < metrics.cols) ? colX(metrics, i) : metrics.margin.right();
+		xs.push_back(x);
+		if (i < metrics.cols && metrics.colGutter > 1e-4f && i + 1 < metrics.cols) {
+			xs.push_back(colX(metrics, i) + metrics.colWidth);
+		}
+	}
+	if (metrics.rows > 1) {
+		for (int i = 0; i <= metrics.rows; ++i) {
+			const float y =
+				(i < metrics.rows) ? rowY(metrics, i) : metrics.margin.bottom();
+			ys.push_back(y);
+			if (i < metrics.rows && metrics.rowGutter > 1e-4f && i + 1 < metrics.rows) {
+				ys.push_back(rowY(metrics, i) + metrics.rowHeight);
 			}
 		}
-		if (grid->baselineEnabled && grid->baselineIncrement > 0.f) {
-			float inc = grid->baselineIncrement;
-			if (sheet.unit == "in") {
-				inc /= 72.f;
-			} else if (sheet.unit == "mm") {
-				inc *= 25.4f / 72.f;
-			}
-			float start = sheet.marginTop;
-			if (sheet.unit == "in") {
-				start += grid->baselineStart / 72.f;
-			} else if (sheet.unit == "mm") {
-				start += grid->baselineStart * 25.4f / 72.f;
-			}
-			for (float y = start; y < sheet.height - sheet.marginBottom + 1e-4f; y += inc) {
-				ys.push_back(y);
-			}
+	}
+	if (metrics.baselineEnabled && metrics.baselineStep > 0.f) {
+		for (float y = metrics.baselineStart;
+			 y < metrics.margin.bottom() + 1e-4f; y += metrics.baselineStep) {
+			ys.push_back(y);
 		}
 	}
 	for (auto e : ecs.view<ecs::CGuide, ecs::CRelationship>()) {

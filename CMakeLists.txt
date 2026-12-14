@@ -13,8 +13,12 @@ add_library(${PACK_NAME} STATIC
 	src/LayoutComposePlace.cpp
 	src/LayoutComposeStyles.cpp
 	src/LayoutComposeWrap.cpp
+	src/LayoutConditions.cpp
+	src/LayoutConditions.h
 	src/LayoutCover.cpp
 	src/LayoutCover.h
+	src/LayoutGrid.cpp
+	src/LayoutGrid.h
 	src/LayoutHyphen.cpp
 	src/LayoutHyphen.h
 	src/LayoutMasters.cpp

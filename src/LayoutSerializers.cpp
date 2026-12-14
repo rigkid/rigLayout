@@ -11,6 +11,7 @@
 #include "ProjectJson.h"
 #include "SerializerHelpers.h"
 
+#include <cmath>
 #include <glm/glm.hpp>
 #include <string>
 #include <vector>
@@ -95,6 +96,24 @@ void applyGrepStyle(entt::registry& r, entt::entity o, entt::entity target, size
 		rules[index].style = target;
 	}
 }
+
+void applyConditionRef(entt::registry& r, entt::entity o, entt::entity target, size_t index,
+					   size_t) {
+	if (!r.valid(o) || !r.all_of<ecs::CLayoutConditions>(o)) {
+		return;
+	}
+	auto& rules = r.get<ecs::CLayoutConditions>(o).rules;
+	if (index < rules.size()) {
+		rules[index].ref = target;
+	}
+}
+
+constexpr const char* kConditionKinds[] = {
+	"left-to-left",		 "right-to-right",	"top-to-top",		  "bottom-to-bottom",
+	"center-x",			 "center-y",		"fit-width",		  "fit-height",
+	"fit-box",			 "fit-grid-cell",	"shrink-to-text-height", "float-top",
+	"float-left",		 "below-ref",		"right-of-ref",		  "snap-top-to-baseline"};
+constexpr const char* kConditionTargets[] = {"margin", "trim", "bleed", "grid-cell", "sibling"};
 
 bool serializeMaster(entt::registry& reg, entt::entity e, ordered_json& j) {
 	if (!reg.all_of<ecs::CLayoutMaster>(e)) {
@@ -479,6 +498,14 @@ bool serializeGrid(entt::registry& reg, entt::entity e, ordered_json& j) {
 	j["baselineViewThreshold"] = g.baselineViewThreshold;
 	j["columns"] = g.columns;
 	j["gutter"] = g.gutter;
+	// Omit defaults so older readers that ignore unknown keys stay clean, and
+	// column-only documents stay byte-stable when rows are unused.
+	if (g.rows > 1) {
+		j["rows"] = g.rows;
+	}
+	if (g.rows > 1 || std::fabs(g.rowGutter - 12.f) > 1e-4f) {
+		j["rowGutter"] = g.rowGutter;
+	}
 	return true;
 }
 
@@ -490,7 +517,74 @@ bool deserializeGrid(entt::registry& reg, entt::entity e, const ordered_json& j)
 	g.baselineViewThreshold = j.value("baselineViewThreshold", g.baselineViewThreshold);
 	g.columns = j.value("columns", g.columns);
 	g.gutter = j.value("gutter", g.gutter);
+	g.rows = j.value("rows", g.rows);
+	g.rowGutter = j.value("rowGutter", g.rowGutter);
 	reg.emplace_or_replace<ecs::CLayoutGrid>(e, g);
+	return true;
+}
+
+bool serializeConditions(entt::registry& reg, entt::entity e, ordered_json& j) {
+	if (!reg.all_of<ecs::CLayoutConditions>(e)) {
+		return false;
+	}
+	const auto& c = reg.get<ecs::CLayoutConditions>(e);
+	if (!c.enabled) {
+		j["enabled"] = false;
+	}
+	writeIfChanged(j, "padTop", c.padTop, 0.f);
+	writeIfChanged(j, "padRight", c.padRight, 0.f);
+	writeIfChanged(j, "padBottom", c.padBottom, 0.f);
+	writeIfChanged(j, "padLeft", c.padLeft, 0.f);
+	if (c.rules.empty()) {
+		return true;
+	}
+	ordered_json rules = ordered_json::array();
+	for (const auto& r : c.rules) {
+		ordered_json rule;
+		rule["kind"] = enumName(r.kind, kConditionKinds, "left-to-left");
+		if (r.target != 0) {
+			rule["target"] = enumName(r.target, kConditionTargets, "margin");
+		}
+		writeEntity(rule, "ref", r.ref);
+		writeIfChanged(rule, "col", r.col, 0);
+		writeIfChanged(rule, "row", r.row, 0);
+		writeIfChanged(rule, "colSpan", r.colSpan, 1);
+		writeIfChanged(rule, "rowSpan", r.rowSpan, 1);
+		writeIfChanged(rule, "offset", r.offset, 0.f);
+		writeIfChanged(rule, "minValue", r.minValue, 0.f);
+		rules.push_back(std::move(rule));
+	}
+	j["rules"] = std::move(rules);
+	return true;
+}
+
+bool deserializeConditions(entt::registry& reg, entt::entity e, const ordered_json& j) {
+	ecs::CLayoutConditions c;
+	c.enabled = j.value("enabled", true);
+	c.padTop = j.value("padTop", 0.f);
+	c.padRight = j.value("padRight", 0.f);
+	c.padBottom = j.value("padBottom", 0.f);
+	c.padLeft = j.value("padLeft", 0.f);
+	if (j.contains("rules") && j["rules"].is_array()) {
+		size_t index = 0;
+		for (const auto& ruleJ : j["rules"]) {
+			ecs::SLayoutCondition r;
+			r.kind = enumIndex(ruleJ.value("kind", std::string("left-to-left")), kConditionKinds, 0);
+			r.target =
+				enumIndex(ruleJ.value("target", std::string("margin")), kConditionTargets, 0);
+			r.col = ruleJ.value("col", 0);
+			r.row = ruleJ.value("row", 0);
+			r.colSpan = ruleJ.value("colSpan", 1);
+			r.rowSpan = ruleJ.value("rowSpan", 1);
+			r.offset = ruleJ.value("offset", 0.f);
+			r.minValue = ruleJ.value("minValue", 0.f);
+			c.rules.push_back(r);
+			detail::stageIndexedRef<LayoutTag>(reg, e, ruleJ.value("ref", std::string()), index, 0,
+											   applyConditionRef);
+			++index;
+		}
+	}
+	reg.emplace_or_replace<ecs::CLayoutConditions>(e, c);
 	return true;
 }
 
@@ -985,6 +1079,8 @@ void registerSerializers(project::ComponentSerializerRegistry& registry) {
 								  deserializeLayerRef);
 	addSerializer<ecs::CLayoutGrid>(registry, "LayoutGrid", "rig.layout.grid", serializeGrid,
 									deserializeGrid);
+	addSerializer<ecs::CLayoutConditions>(registry, "LayoutConditions", "rig.layout.conditions",
+										  serializeConditions, deserializeConditions);
 	addSerializer<ecs::CLayoutSection>(registry, "LayoutSection", "rig.layout.section",
 									   serializeSection, deserializeSection);
 	addSerializer<ecs::CTextFrame>(registry, "TextFrame", "rig.layout.text_frame",
