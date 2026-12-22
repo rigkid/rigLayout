@@ -7,6 +7,7 @@
 #include "CCoverDocument.h"
 #include "CDrawStyle.h"
 #include "CLayout.h"
+#include "FaceInsets.h"
 #include "LayoutCompose.h"
 #include "ProjectJson.h"
 #include "SerializerHelpers.h"
@@ -40,6 +41,9 @@ constexpr const char* kKerningModes[] = {"off", "metrics"};
 constexpr const char* kNumberingStyles[] = {"arabic", "roman", "Roman", "alpha", "Alpha"};
 constexpr const char* kSectionSides[] = {"any", "recto", "verso"};
 constexpr const char* kVerticalAligns[] = {"top", "center", "bottom"};
+constexpr const char* kWrapShapes[] = {"box", "contour", "alpha"};
+constexpr const char* kWrapSides[] = {"both", "left", "right", "largest", "toward-spine", "away-from-spine", "jump", "next-column"};
+constexpr const char* kWrapAffects[] = {"below", "all"};
 constexpr const char* kCaps[] = {"butt", "square", "round"};
 constexpr const char* kJoins[] = {"miter", "bevel", "round"};
 constexpr const char* kBindingForms[] = {"paperback", "case", "jacket", "saddle"};
@@ -632,6 +636,7 @@ bool serializeTextFrame(entt::registry& reg, entt::entity e, ordered_json& j) {
 		j["verticalAlign"] = name;
 	}
 	writeIfChanged(j, "overset", f.overset, false);
+	writeIfChanged(j, "ignoreWrap", f.ignoreWrap, false);
 	return true;
 }
 
@@ -644,11 +649,63 @@ bool deserializeTextFrame(entt::registry& reg, entt::entity e, const ordered_jso
 	f.columns = j.value("columns", f.columns);
 	f.gutter = j.value("gutter", f.gutter);
 	f.overset = j.value("overset", false);
+	f.ignoreWrap = j.value("ignoreWrap", false);
 	f.verticalAlign = enumIndex(j.value("verticalAlign", std::string("top")), kVerticalAligns);
 	reg.emplace_or_replace<ecs::CTextFrame>(e, f);
 	return true;
 }
 
+bool serializeTextWrap(entt::registry& reg, entt::entity e, ordered_json& j) {
+	if (!reg.all_of<ecs::CLayoutTextWrap>(e)) {
+		return false;
+	}
+	const ecs::CLayoutTextWrap def;
+	const auto& w = reg.get<ecs::CLayoutTextWrap>(e);
+	if (w.shape != def.shape) {
+		if (const char* name = enumName(w.shape, kWrapShapes)) {
+			j["shape"] = name;
+		}
+	}
+	project::FaceInsets offset;
+	offset.top = w.offsetTop;
+	offset.right = w.offsetRight;
+	offset.bottom = w.offsetBottom;
+	offset.left = w.offsetLeft;
+	project::writeFaceInsets(j, "offset", offset);
+	if (w.sides != def.sides) {
+		if (const char* name = enumName(w.sides, kWrapSides)) {
+			j["sides"] = name;
+		}
+	}
+	writeIfChanged(j, "invert", w.invert, def.invert);
+	if (w.affects != def.affects) {
+		if (const char* name = enumName(w.affects, kWrapAffects)) {
+			j["affects"] = name;
+		}
+	}
+	writeIfChanged(j, "alphaThreshold", w.alphaThreshold, def.alphaThreshold);
+	return true;
+}
+
+bool deserializeTextWrap(entt::registry& reg, entt::entity e, const ordered_json& j) {
+	ecs::CLayoutTextWrap w;
+	w.shape = enumIndex(j.value("shape", std::string("box")), kWrapShapes);
+	if (j.contains("offset")) {
+		project::FaceInsets offset;
+		if (project::expandFaceInsets(j["offset"], offset)) {
+			w.offsetTop = offset.top;
+			w.offsetRight = offset.right;
+			w.offsetBottom = offset.bottom;
+			w.offsetLeft = offset.left;
+		}
+	}
+	w.sides = enumIndex(j.value("sides", std::string("both")), kWrapSides);
+	w.invert = j.value("invert", false);
+	w.affects = enumIndex(j.value("affects", std::string("below")), kWrapAffects);
+	w.alphaThreshold = j.value("alphaThreshold", 0.f);
+	reg.emplace_or_replace<ecs::CLayoutTextWrap>(e, w);
+	return true;
+}
 bool serializeTableStyle(entt::registry& reg, entt::entity e, ordered_json& j) {
 	if (!reg.all_of<ecs::CLayoutTableStyle>(e)) {
 		return false;
@@ -1085,6 +1142,8 @@ void registerSerializers(project::ComponentSerializerRegistry& registry) {
 									   serializeSection, deserializeSection);
 	addSerializer<ecs::CTextFrame>(registry, "TextFrame", "rig.layout.text_frame",
 								   serializeTextFrame, deserializeTextFrame);
+	addSerializer<ecs::CLayoutTextWrap>(registry, "LayoutTextWrap", "rig.layout.text_wrap",
+									   serializeTextWrap, deserializeTextWrap);
 	addSerializer<ecs::CLayoutTableStyle>(registry, "LayoutTableStyle", "rig.layout.table_style",
 										  serializeTableStyle, deserializeTableStyle);
 	addSerializer<ecs::CLayoutObjectStyle>(registry, "LayoutObjectStyle", "rig.layout.object_style",
