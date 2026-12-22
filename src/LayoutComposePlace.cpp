@@ -102,13 +102,13 @@ void ensureDefaultGrid(MEcs& ecs) {
 	ecs.addComponent(e, g);
 }
 
-void snapCursorToBaseline(PlaceCtx& ctx, const ecs::CLayoutParagraphStyle& vis) {
+float snappedBaselineY(const PlaceCtx& ctx, float y, const ecs::CLayoutParagraphStyle& vis) {
 	if (!vis.alignToBaselineGrid) {
-		return;
+		return y;
 	}
 	auto* grid = documentGrid(*ctx.ecs);
 	if (!grid || !grid->baselineEnabled || grid->baselineIncrement <= 1e-4f) {
-		return;
+		return y;
 	}
 	const float inc = baselineIncrementPage(*grid, ctx.spec.unit);
 	const float start =
@@ -116,12 +116,24 @@ void snapCursorToBaseline(PlaceCtx& ctx, const ecs::CLayoutParagraphStyle& vis) 
 		(ctx.spec.unit == "in"
 			 ? grid->baselineStart / 72.f
 			 : (ctx.spec.unit == "mm" ? grid->baselineStart * 25.4f / 72.f : grid->baselineStart));
-	if (ctx.cursorY <= start) {
-		ctx.cursorY = start;
-		return;
+	if (y <= start) {
+		return start;
 	}
-	const float k = std::ceil((ctx.cursorY - start) / inc - 1e-4f);
-	ctx.cursorY = start + k * inc;
+	const float k = std::ceil((y - start) / inc - 1e-4f);
+	return start + k * inc;
+}
+
+void snapCursorToBaseline(PlaceCtx& ctx, const ecs::CLayoutParagraphStyle& vis) {
+	ctx.cursorY = snappedBaselineY(ctx, ctx.cursorY, vis);
+}
+
+const WrapObstacles* ComposeContext::wrapFor(MEcs& ecs, entt::entity frame,
+											 const glm::mat4& toPage) {
+	auto it = wrapCache.find(frame);
+	if (it == wrapCache.end()) {
+		it = wrapCache.emplace(frame, WrapObstacles::forFrame(ecs, frame, toPage)).first;
+	}
+	return it->second.empty() ? nullptr : &it->second;
 }
 
 void PlaceCtx::bindPageBox() {
@@ -130,6 +142,8 @@ void PlaceCtx::bindPageBox() {
 	contentW = spec.width - spec.marginLeft - spec.marginRight;
 	contentBottom = spec.height - spec.marginBottom;
 	pose = Pose2{};
+	wrap = nullptr;
+	holdBaseline = false;
 	if (cx) {
 		cx->bakeFrame = entt::null;
 	}
@@ -209,6 +223,8 @@ bool PlaceCtx::applyFrame(entt::entity f) {
 	cx->bakeOrder =
 		ecs->hasComponent<ecs::CLayer>(f) ? ecs->getComponent<ecs::CLayer>(f).order : -1;
 	cx->bakeFrame = f;
+	holdBaseline = false;
+	wrap = cx->wrapFor(*ecs, f, pose.toPage);
 	bindColumn();
 	return true;
 }
@@ -525,7 +541,8 @@ void placeImageBlock(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* 
 		captionNeed =
 			estimateParagraphHeight(ecs, cx, measure, ctx.contentW, unit,
 									ecs.getComponent<ecs::CStoryParagraph>(blocks[bi + 1]),
-									blocks[bi + 1], defaultFont, listIndex + 1);
+									blocks[bi + 1], defaultFont, listIndex + 1, &ctx,
+									ctx.cursorY + h + gap);
 	}
 	if (ctx.full(h + gap + captionNeed)) {
 		ctx.overflow();

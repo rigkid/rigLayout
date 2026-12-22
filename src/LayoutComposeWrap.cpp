@@ -8,6 +8,7 @@
 #include <regex>
 #include <spdlog/spdlog.h>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -137,6 +138,60 @@ float measurePiece(MEcs& ecs, ComposeContext& cx, TextMeasure* measure,
 	return static_cast<float>(text.size()) * std::max(sizeLocal, 0.001f) * 0.5f;
 }
 
+std::vector<WrapSlot> planWrapSlots(MEcs& ecs, ComposeContext& cx, const PlaceCtx& ctx,
+									TextMeasure* measure, const ecs::CLayoutParagraphStyle& vis,
+									float sizeLocal, float leadLocal, entt::entity defaultFont,
+									float startY, bool firstLine, float minSpan) {
+	std::vector<WrapSlot> slots;
+	if (!ctx.wrap || ctx.contentW <= 0.f) {
+		return slots;
+	}
+	// A band covers the line's ink: ascent above the baseline, descender below.
+	float asc = sizeLocal * 0.8f;
+	if (measure) {
+		ecs::CText probe;
+		probe.text = "H";
+		dressText(ecs, cx, probe, vis, sizeLocal, defaultFont, entt::null);
+		asc = std::max(measure->ascent(ecs, probe), 0.f);
+		if (asc <= 0.f) {
+			asc = sizeLocal * 0.8f;
+		}
+	}
+	const float desc = sizeLocal * 0.28f;
+	const float colX0 = ctx.cursorX;
+	const float colX1 = ctx.cursorX + ctx.contentW;
+	const bool seatPending = ctx.usingFrames && !ctx.topSeated;
+	const bool firstAscentSeat = seatPending && startY <= ctx.frameY + ctx.insetT + 1e-4f &&
+								 ctx.contentBottom - startY >= sizeLocal * 0.7f;
+	float y = startY;
+	bool first = true;
+	for (int guard = 0; guard < 4000; ++guard) {
+		if (!(y + leadLocal <= ctx.contentBottom + 1e-4f) && !(first && firstAscentSeat)) {
+			break;
+		}
+		float by = y;
+		if (first && seatPending) {
+			by = std::max(by, ctx.frameY + ctx.insetT + asc);
+		}
+		if (!vis.baselineGridFirstLineOnly || (first && firstLine)) {
+			by = snappedBaselineY(ctx, by, vis);
+		}
+		bool columnEnds = false;
+		const auto spans = ctx.wrap->freeSpans(colX0, colX1, by - asc, by + desc, &columnEnds);
+		if (columnEnds) {
+			break;
+		}
+		for (const auto& span : spans) {
+			if (span.x1 - span.x0 >= minSpan) {
+				// The first band of a frame is seated by the line itself.
+				slots.push_back({by, span.x0, span.x1 - span.x0, first ? startY : by});
+			}
+		}
+		y = by + leadLocal;
+		first = false;
+	}
+	return slots;
+}
 void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* measure,
 				 const std::vector<ecs::StoryRun>& runsIn, const std::string& prefix,
 				 ecs::CLayoutParagraphStyle vis, float sizeLocal, float leadLocal,
@@ -474,7 +529,9 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 				prevSpace = it.spaceAfter;
 			}
 			cx.captured->push_back(s.empty() ? std::string(" ") : std::move(s));
-			ctx.cursorY += leadLocal;
+			if (!ctx.holdBaseline) {
+				ctx.cursorY += leadLocal;
+			}
 			line.clear();
 			firstLine = false;
 			return;
@@ -707,7 +764,9 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 				++placed;
 				++i;
 			}
-			ctx.cursorY += leadLocal;
+			if (!ctx.holdBaseline) {
+				ctx.cursorY += leadLocal;
+			}
 			line.clear();
 			firstLine = false;
 			return;
@@ -755,7 +814,9 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 			}
 			emitAcc();
 		}
-		ctx.cursorY += leadLocal;
+		if (!ctx.holdBaseline) {
+			ctx.cursorY += leadLocal;
+		}
 		line.clear();
 		firstLine = false;
 	};
@@ -777,6 +838,91 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 	const float letterHiU = std::max(0.f, letterHi) / 1000.f;
 	const float letterLoU = std::max(0.f, -letterLo) / 1000.f;
 
+	// One line's feasible breaks starting at atom @p i. The single-width breaker
+	// and the slot breaker below both score lines through this, so a line costs
+	// the same wherever it sits. @p take(j, demerits, hyphenated) is called for
+	// every break the line can end on.
+	auto kpExpand = [&](size_t begin, size_t n, size_t i, float avail, bool paraFirst,
+						bool prevHyphen, auto&& take) {
+		float w = 0.f;
+		int gaps = 0;
+		float letterStretchAcc = 0.f;
+		float letterShrinkAcc = 0.f;
+		bool sawTab = false;
+		bool relaxed = false;
+		const float edgeL = vis.opticalMargin ? atoms[begin + i].hangL : 0.f;
+		for (size_t j = i; j < n; ++j) {
+			const auto& a = atoms[begin + j];
+			if (a.tab) {
+				sawTab = true;
+				const float lineIndent = (paraFirst ? indentLocal : 0.f) + vis.leftIndent + hang;
+				w = std::max(w, nextTabX(lineIndent + w) - lineIndent);
+			} else {
+				if (j > i && atoms[begin + j - 1].spaceAfter && !atoms[begin + j - 1].tab) {
+					w += desiredSp;
+					++gaps;
+				}
+				w += a.width;
+				int lg = std::max(0, a.glyphs - 1);
+				if (j > i) {
+					const auto& prev = atoms[begin + j - 1];
+					if (!prev.spaceAfter && !prev.tab && !prev.newline) {
+						++lg;
+					}
+				}
+				letterStretchAcc += static_cast<float>(lg) * a.em * letterHiU;
+				letterShrinkAcc += static_cast<float>(lg) * a.em * letterLoU;
+			}
+			const bool lastL = (j + 1 == n);
+			if (!a.breakAfter && !lastL) {
+				continue;
+			}
+			const bool hyph = a.hyphenAtBreak && !lastL;
+			const float lineW = w + (hyph ? a.hyphenW : 0.f);
+			float ls = letterStretchAcc;
+			float lsh = letterShrinkAcc;
+			if (hyph) {
+				ls += a.em * letterHiU;
+				lsh += a.em * letterLoU;
+			}
+			const bool useLetter = justifyBody && !sawTab;
+			const float stretch =
+				spaceW * 0.5f + stretchPer * static_cast<float>(gaps) + (useLetter ? ls : 0.f);
+			const float shrink = shrinkPer * static_cast<float>(gaps) + (useLetter ? lsh : 0.f);
+			const float edgeR = vis.opticalMargin ? (hyph ? 0.7f * a.hyphenW : a.hangR) : 0.f;
+			const float diff = avail + edgeL + edgeR - lineW;
+			const bool overfull = diff < -shrink;
+			if (overfull && relaxed) {
+				break; // longer lines only get worse
+			}
+			float badness;
+			if (overfull) {
+				// Emergency: keep composing. Dearer than any short line (ragged
+				// lines top out near 6400), so a line that can wrap always wraps
+				// and only an unbreakable word runs over.
+				badness = 100000.f - diff;
+			} else if (lastL && !(justifyBody && vis.lastLineAlignment == 3)) {
+				badness = 0.f; // ragged last line is free
+			} else {
+				const float r = (diff >= 0.f) ? diff / stretch : diff / std::max(shrink, 0.001f);
+				const float ar = std::min(std::fabs(r), 4.f);
+				badness = 100.f * ar * ar * ar;
+			}
+			float dem = (10.f + badness) * (10.f + badness);
+			if (hyph) {
+				dem += 4900.f;
+				if (prevHyphen) {
+					dem += 3000.f; // consecutive hyphenated lines
+				}
+			}
+			take(j, dem, hyph);
+			relaxed = true;
+			if (overfull) {
+				break;
+			}
+		}
+	};
+
 	auto kpBreak = [&](size_t begin, size_t end, float availFirst, float availBody,
 					   bool paraStart) {
 		std::vector<Chosen> result;
@@ -796,90 +942,16 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 			if (nodes[i].dem >= kInf) {
 				continue;
 			}
-			const float avail = (i == 0 && paraStart) ? availFirst : availBody;
-			float w = 0.f;
-			int gaps = 0;
-			float letterStretchAcc = 0.f;
-			float letterShrinkAcc = 0.f;
-			bool sawTab = false;
-			bool relaxed = false;
-			const float edgeL = vis.opticalMargin ? atoms[begin + i].hangL : 0.f;
-			for (size_t j = i; j < n; ++j) {
-				const auto& a = atoms[begin + j];
-				if (a.tab) {
-					sawTab = true;
-					const float lineIndent =
-						((i == 0 && paraStart) ? indentLocal : 0.f) + vis.leftIndent + hang;
-					w = std::max(w, nextTabX(lineIndent + w) - lineIndent);
-				} else {
-					if (j > i && atoms[begin + j - 1].spaceAfter && !atoms[begin + j - 1].tab) {
-						w += desiredSp;
-						++gaps;
-					}
-					w += a.width;
-					int lg = std::max(0, a.glyphs - 1);
-					if (j > i) {
-						const auto& prev = atoms[begin + j - 1];
-						if (!prev.spaceAfter && !prev.tab && !prev.newline) {
-							++lg;
-						}
-					}
-					letterStretchAcc += static_cast<float>(lg) * a.em * letterHiU;
-					letterShrinkAcc += static_cast<float>(lg) * a.em * letterLoU;
-				}
-				const bool lastL = (j + 1 == n);
-				if (!a.breakAfter && !lastL) {
-					continue;
-				}
-				const bool hyph = a.hyphenAtBreak && !lastL;
-				const float lineW = w + (hyph ? a.hyphenW : 0.f);
-				float ls = letterStretchAcc;
-				float lsh = letterShrinkAcc;
-				if (hyph) {
-					ls += a.em * letterHiU;
-					lsh += a.em * letterLoU;
-				}
-				const bool useLetter = justifyBody && !sawTab;
-				const float stretch =
-					spaceW * 0.5f + stretchPer * static_cast<float>(gaps) + (useLetter ? ls : 0.f);
-				const float shrink = shrinkPer * static_cast<float>(gaps) + (useLetter ? lsh : 0.f);
-				const float edgeR = vis.opticalMargin ? (hyph ? 0.7f * a.hyphenW : a.hangR) : 0.f;
-				const float diff = avail + edgeL + edgeR - lineW;
-				const bool overfull = diff < -shrink;
-				if (overfull && relaxed) {
-					break; // longer lines only get worse
-				}
-				float badness;
-				if (overfull) {
-					// Emergency: keep composing. Dearer than any short line (ragged
-					// lines top out near 6400), so a line that can wrap always wraps
-					// and only an unbreakable word runs over.
-					badness = 100000.f - diff;
-				} else if (lastL && !(justifyBody && vis.lastLineAlignment == 3)) {
-					badness = 0.f; // ragged last line is free
-				} else {
-					const float r =
-						(diff >= 0.f) ? diff / stretch : diff / std::max(shrink, 0.001f);
-					const float ar = std::min(std::fabs(r), 4.f);
-					badness = 100.f * ar * ar * ar;
-				}
-				float dem = (10.f + badness) * (10.f + badness);
-				if (hyph) {
-					dem += 4900.f;
-					if (nodes[i].hyphen) {
-						dem += 3000.f; // consecutive hyphenated lines
-					}
-				}
-				if (nodes[i].dem + dem < nodes[j + 1].dem) {
-					nodes[j + 1].dem = nodes[i].dem + dem;
-					nodes[j + 1].prev = static_cast<int>(i);
-					nodes[j + 1].hyphen = hyph;
-				}
-				relaxed = true;
-				if (overfull) {
-					break;
-				}
-			}
+			const bool paraFirst = (i == 0 && paraStart);
+			const float avail = paraFirst ? availFirst : availBody;
+			kpExpand(begin, n, i, avail, paraFirst, nodes[i].hyphen,
+					 [&](size_t j, float dem, bool hyph) {
+						 if (nodes[i].dem + dem < nodes[j + 1].dem) {
+							 nodes[j + 1].dem = nodes[i].dem + dem;
+							 nodes[j + 1].prev = static_cast<int>(i);
+							 nodes[j + 1].hyphen = hyph;
+						 }
+					 });
 		}
 		std::vector<Chosen> rev;
 		int cur = static_cast<int>(n);
@@ -888,6 +960,108 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 			rev.push_back(
 				{begin + static_cast<size_t>(cur), nodes[static_cast<size_t>(cur)].hyphen});
 			cur = nodes[static_cast<size_t>(cur)].prev;
+		}
+		result.assign(rev.rbegin(), rev.rend());
+		return result;
+	};
+
+	// Total-fit over lines whose width depends on where they sit: the k-th line
+	// of the region takes slot k. The state is (line, atom), so a break set is
+	// scored against the slot each of its lines actually lands in. Lines past
+	// the last slot use the column's body width (they re-break in the next
+	// region, as with the single-width breaker).
+	auto kpBreakSlots = [&](size_t begin, size_t end, const std::vector<WrapSlot>& slots,
+							float tailBody, bool paraStart) {
+		std::vector<Chosen> result;
+		const size_t n = end - begin;
+		if (n == 0) {
+			return result;
+		}
+		constexpr float kInf = 1e30f;
+		struct Node {
+			float dem = kInf;
+			int prev = -1;
+			bool hyphen = false;
+		};
+		const size_t S = slots.size();
+		std::vector<std::vector<Node>> layer(S + 1);
+		layer[0].assign(n + 1, Node{});
+		layer[0][0].dem = 0.f;
+		for (size_t k = 0; k < S; ++k) {
+			layer[k + 1].assign(n + 1, Node{});
+			for (size_t i = 0; i < n; ++i) {
+				const Node from = layer[k][i];
+				if (from.dem >= kInf) {
+					continue;
+				}
+				const bool paraFirst = (k == 0 && i == 0 && paraStart);
+				const float cw = slots[k].w;
+				const float avail =
+					paraFirst ? std::max(cw - indentLocal - vis.leftIndent - hang - vis.rightIndent,
+										 0.001f)
+							  : std::max(cw - vis.leftIndent - hang - vis.rightIndent, 0.001f);
+				kpExpand(begin, n, i, avail, paraFirst, from.hyphen,
+						 [&](size_t j, float dem, bool hyph) {
+							 auto& to = layer[k + 1][j + 1];
+							 if (from.dem + dem < to.dem) {
+								 to.dem = from.dem + dem;
+								 to.prev = static_cast<int>(i);
+								 to.hyphen = hyph;
+							 }
+						 });
+			}
+		}
+		// Past the slots every line has the same width: one-dimensional from here.
+		std::vector<Node> tail = layer[S];
+		std::vector<char> tailFromLayer(n + 1, 1);
+		for (size_t i = 0; i < n; ++i) {
+			if (tail[i].dem >= kInf) {
+				continue;
+			}
+			kpExpand(begin, n, i, tailBody, false, tail[i].hyphen,
+					 [&](size_t j, float dem, bool hyph) {
+						 if (tail[i].dem + dem < tail[j + 1].dem) {
+							 tail[j + 1].dem = tail[i].dem + dem;
+							 tail[j + 1].prev = static_cast<int>(i);
+							 tail[j + 1].hyphen = hyph;
+							 tailFromLayer[j + 1] = 0;
+						 }
+					 });
+		}
+		// Best finish: after any line count, or through the tail.
+		size_t bestK = S + 1;
+		float best = tail[n].dem;
+		for (size_t k = 1; k < S; ++k) {
+			if (layer[k][n].dem < best) {
+				best = layer[k][n].dem;
+				bestK = k;
+			}
+		}
+		std::vector<Chosen> rev;
+		int guard = 0;
+		const int cap = static_cast<int>(n) * 2 + static_cast<int>(S) + 4;
+		if (bestK == S + 1) {
+			int cur = static_cast<int>(n);
+			while (cur > 0 && !tailFromLayer[static_cast<size_t>(cur)] && guard++ < cap) {
+				rev.push_back({begin + static_cast<size_t>(cur),
+							   tail[static_cast<size_t>(cur)].hyphen});
+				cur = tail[static_cast<size_t>(cur)].prev;
+			}
+			bestK = S;
+			// cur is a node of layer S now; walk down the layers from there.
+			int at = cur;
+			for (size_t k = bestK; k > 0 && at > 0 && guard++ < cap; --k) {
+				const auto& node = layer[k][static_cast<size_t>(at)];
+				rev.push_back({begin + static_cast<size_t>(at), node.hyphen});
+				at = node.prev;
+			}
+		} else {
+			int at = static_cast<int>(n);
+			for (size_t k = bestK; k > 0 && at > 0 && guard++ < cap; --k) {
+				const auto& node = layer[k][static_cast<size_t>(at)];
+				rev.push_back({begin + static_cast<size_t>(at), node.hyphen});
+				at = node.prev;
+			}
 		}
 		result.assign(rev.rbegin(), rev.rend());
 		return result;
@@ -980,15 +1154,32 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 			const float availFirst = std::max(ctx.contentW - indent - vis.rightIndent, 0.001f);
 			const float availBody =
 				std::max(ctx.contentW - vis.leftIndent - hang - vis.rightIndent, 0.001f);
-			const auto lines = kpBreak(pos, segEnd, availFirst, availBody, paraStart);
+			// Items that wrap: lines take the free slots of the region, not one width.
+			std::vector<WrapSlot> slots;
+			if (ctx.wrap) {
+				float widest = 0.f;
+				for (size_t k = pos; k < segEnd; ++k) {
+					widest = std::max(widest, atoms[k].width);
+				}
+				const float minSpan =
+					std::min(std::max(widest, sizeLocal * 3.f), std::max(ctx.contentW, 0.001f));
+				slots = planWrapSlots(ecs, cx, ctx, measure, vis, sizeLocal, leadLocal,
+									  defaultFont, ctx.cursorY, paraStart, minSpan);
+			}
+			const bool wrapped = ctx.wrap != nullptr;
+			const auto lines = wrapped ? kpBreakSlots(pos, segEnd, slots, availBody, paraStart)
+									   : kpBreak(pos, segEnd, availFirst, availBody, paraStart);
 			if (lines.empty()) {
 				break;
 			}
 			const int total = static_cast<int>(lines.size());
-			int fitNow = static_cast<int>(std::floor(
-				(ctx.contentBottom - ctx.cursorY) / std::max(leadLocal, 0.0001f) + 1e-4f));
+			int fitNow = wrapped ? static_cast<int>(slots.size())
+								 : static_cast<int>(std::floor(
+									   (ctx.contentBottom - ctx.cursorY) /
+										   std::max(leadLocal, 0.0001f) +
+									   1e-4f));
 			fitNow = std::max(fitNow, 0);
-			if (fitNow == 0 && ctx.usingFrames && !ctx.topSeated &&
+			if (!wrapped && fitNow == 0 && ctx.usingFrames && !ctx.topSeated &&
 				ctx.cursorY <= ctx.frameY + ctx.insetT + 1e-4f &&
 				ctx.contentBottom - ctx.cursorY >= sizeLocal * 0.7f) {
 				// A text frame's first line sits by its ascent, not its leading:
@@ -1026,16 +1217,41 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 				splitHere = true;
 			}
 			const float planW = ctx.contentW;
+			const float planX = ctx.cursorX;
+			const auto regionKey = [&]() {
+				return std::make_tuple(ctx.page, ctx.frameIndex, ctx.columnIndex);
+			};
+			const auto planRegion = regionKey();
+			bool regionMoved = false;
 			for (int li = 0; li < emitN; ++li) {
 				const size_t le = lines[static_cast<size_t>(li)].end;
 				const bool lastOfPara = (si + 1 == segments.size()) && (le == segEnd);
+				if (wrapped) {
+					// Seat the line in its slot; a band that holds several lines keeps
+					// one baseline until its last line is placed.
+					const auto& slot = slots[static_cast<size_t>(li)];
+					ctx.cursorX = slot.x;
+					ctx.contentW = slot.w;
+					ctx.cursorY = std::max(ctx.cursorY, slot.cursor);
+					ctx.holdBaseline = li + 1 < emitN &&
+									   std::fabs(slots[static_cast<size_t>(li) + 1].y - slot.y) < 1e-5f;
+				}
 				emitLine(pos, le, lines[static_cast<size_t>(li)].hyphen, lastOfPara);
 				pos = le;
+				if (wrapped) {
+					ctx.holdBaseline = false;
+					if (regionKey() != planRegion) {
+						regionMoved = true; // overflow rebound the column: re-plan the rest
+						break;
+					}
+					ctx.cursorX = planX;
+					ctx.contentW = planW;
+				}
 				if (ctx.contentW != planW) {
 					break; // region changed under us - re-break the rest
 				}
 			}
-			if (splitHere && pos < segEnd && ctx.contentW == planW) {
+			if (splitHere && pos < segEnd && ctx.contentW == planW && !regionMoved) {
 				ctx.overflow(); // widow keep: push the tail to the next region
 			}
 		}
@@ -1046,7 +1262,7 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 int countWrappedLines(MEcs& ecs, ComposeContext& cx, TextMeasure* measure, float contentW,
 					  const std::vector<ecs::StoryRun>& runsIn, const std::string& prefix,
 					  const ecs::CLayoutParagraphStyle& vis, float sizeLocal, float indentLocal,
-					  entt::entity defaultFont) {
+					  entt::entity defaultFont, const std::vector<WrapSlot>* slots) {
 	const std::vector<ecs::StoryRun> grepRuns = applyGrepStyles(vis, runsIn);
 	const std::vector<ecs::StoryRun>& runs = vis.grepRules.empty() ? runsIn : grepRuns;
 	std::vector<StyledWord> words;
@@ -1116,7 +1332,11 @@ int countWrappedLines(MEcs& ecs, ComposeContext& cx, TextMeasure* measure, float
 			continue;
 		}
 		const float indent = (firstLine && !lineHas ? indentLocal : 0.f) + vis.leftIndent + hang;
-		const float avail = std::max(contentW - indent - vis.rightIndent, 0.001f);
+		// Where items wrap, line k sits in slot k; past the slots the column's width applies.
+		const float lineW = (slots && static_cast<size_t>(lines) < slots->size())
+								? (*slots)[static_cast<size_t>(lines)].w
+								: contentW;
+		const float avail = std::max(lineW - indent - vis.rightIndent, 0.001f);
 		float wordW = measurePiece(ecs, cx, measure, vis, sizeLocal, defaultFont, w.style, w.text);
 		if (lineHas && used + spaceW + wordW > avail) {
 			flush();
@@ -1142,7 +1362,8 @@ int countWrappedLines(MEcs& ecs, ComposeContext& cx, TextMeasure* measure, float
 
 float estimateParagraphHeight(MEcs& ecs, ComposeContext& cx, TextMeasure* measure, float contentW,
 							  const std::string& unit, const ecs::CStoryParagraph& para,
-							  entt::entity block, entt::entity defaultFont, int listIndexHint) {
+							  entt::entity block, entt::entity defaultFont, int listIndexHint,
+							  const PlaceCtx* at, float startY) {
 	auto vis = resolveParagraphVisual(ecs, para.style, block);
 	float sizeLocal = vis.fontSize;
 	float leadLocal = vis.leading;
@@ -1162,6 +1383,37 @@ float estimateParagraphHeight(MEcs& ecs, ComposeContext& cx, TextMeasure* measur
 			prefix = std::to_string(std::max(1, listIndexHint)) + ".";
 		} else if (listKind == 1) {
 			prefix = "-";
+		}
+	}
+	if (at && at->wrap) {
+		// Same slots placement will use, so the count and the height agree with it.
+		float widest = 0.f;
+		for (const auto& run : para.runs) {
+			std::string word;
+			for (size_t i = 0; i <= run.text.size(); ++i) {
+				if (i == run.text.size() || std::isspace(static_cast<unsigned char>(run.text[i]))) {
+					if (!word.empty()) {
+						widest = std::max(widest, measurePiece(ecs, cx, measure, vis, sizeLocal,
+															   defaultFont, run.style, word));
+						word.clear();
+					}
+				} else {
+					word.push_back(run.text[i]);
+				}
+			}
+		}
+		const float minSpan = std::min(std::max(widest, sizeLocal * 3.f), std::max(contentW, 0.001f));
+		const auto slots = planWrapSlots(ecs, cx, *at, measure, vis, sizeLocal, leadLocal,
+										 defaultFont, startY + spaceBefore, true, minSpan);
+		if (!slots.empty()) {
+			const int wrappedLines = countWrappedLines(ecs, cx, measure, contentW, para.runs,
+													   prefix, vis, sizeLocal, indentLocal,
+													   defaultFont, &slots);
+			const size_t used = static_cast<size_t>(wrappedLines);
+			const float lastY = used <= slots.size()
+									? slots[used - 1].y
+									: slots.back().y + static_cast<float>(used - slots.size()) * leadLocal;
+			return spaceBefore + (lastY - (startY + spaceBefore)) + leadLocal + spaceAfter;
 		}
 	}
 	const int lines = countWrappedLines(ecs, cx, measure, contentW, para.runs, prefix, vis,
@@ -1194,7 +1446,8 @@ float estimateSectionHeight(MEcs& ecs, ComposeContext& cx, TextMeasure* measure,
 				continue;
 			}
 			total += estimateParagraphHeight(ecs, cx, measure, ctx.contentW, unit, para, block,
-											 defaultFont, static_cast<int>(i) + 1);
+											 defaultFont, static_cast<int>(i) + 1, &ctx,
+											 ctx.cursorY + total);
 		} else if (ecs.hasComponent<ecs::CStoryImage>(block)) {
 			const auto& img = ecs.getComponent<ecs::CStoryImage>(block);
 			if (img.path.empty()) {

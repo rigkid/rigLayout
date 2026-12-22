@@ -201,7 +201,7 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 							std::max(0.f, ctx.contentBottom - ctx.spec.marginTop);
 						float need = detail::estimateParagraphHeight(
 							ecs, cx, &measure, ctx.contentW, unit, para, block, defaultFont,
-							listIndex + 1);
+							listIndex + 1, &ctx, ctx.cursorY);
 						const bool keepPair = bi + 1 < blocks.size() &&
 											  (detail::styleKeepWithNext(ecs, block) ||
 											   detail::styleKeepWithPrevious(ecs, blocks[bi + 1]));
@@ -213,7 +213,8 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 									nextNeed, detail::estimateParagraphHeight(
 												  ecs, cx, &measure, ctx.contentW, unit,
 												  ecs.getComponent<ecs::CStoryParagraph>(next),
-												  next, defaultFont, listIndex + 1));
+												  next, defaultFont, listIndex + 1, &ctx,
+												  ctx.cursorY + need));
 							}
 							need += nextNeed;
 						}

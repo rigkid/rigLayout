@@ -16,7 +16,10 @@
 #include <string>
 #include <vector>
 
+#include <unordered_map>
+
 #include "CPage.h"
+#include "LayoutWrapObstacles.h"
 
 namespace rigkit {
 
@@ -172,6 +175,11 @@ struct ComposeContext {
 	/// Table cells ask the paragraph breaker for line strings and place nothing.
 	bool captureLines = false;
 	std::vector<std::string>* captured = nullptr;
+
+	/// Wrap obstacles per text frame, built on first use and kept for this compose.
+	std::unordered_map<entt::entity, WrapObstacles> wrapCache;
+	/// Obstacles for @p frame (null when nothing wraps it).
+	const WrapObstacles* wrapFor(MEcs& ecs, entt::entity frame, const glm::mat4& toPage);
 };
 
 /// Frame-local (x, y) to page. Identity when the flow is not in a frame.
@@ -216,6 +224,10 @@ struct PlaceCtx {
 	float insetB = 0.f;
 	entt::entity chainMaster{entt::null};
 	Pose2 pose; ///< frame-local to page; identity on a page-box flow
+	/// Items that text in the bound frame wraps around; null on a page-box flow.
+	const WrapObstacles* wrap = nullptr;
+	/// Set while a line is one of several on a band: it must not advance the baseline.
+	bool holdBaseline = false;
 
 	void bindPageBox();
 	void bind(entt::entity e);
@@ -261,6 +273,26 @@ std::string joinRuns(const ecs::CStoryParagraph& p);
 float measurePiece(MEcs& ecs, ComposeContext& cx, TextMeasure* measure,
 				   const ecs::CLayoutParagraphStyle& vis, float sizeLocal, entt::entity defaultFont,
 				   entt::entity charStyle, const std::string& text);
+/// One line position inside a region where items wrap: text `y` (baseline), the span `x`..`x + w`.
+/// `cursor` is what the cursor holds when the line is placed (before a frame's first-line seat).
+struct WrapSlot {
+	float y = 0.f;
+	float x = 0.f;
+	float w = 0.f;
+	float cursor = 0.f;
+};
+
+/**
+ * @brief Line slots for the bound region, top to bottom, one per free interval of each band.
+ * @details The single place that turns obstacles into line geometry: placement, the line
+ * counter and the estimators all take their widths from here. Bands with no interval of
+ * at least @p minSpan are skipped; an obstacle that ends the column stops the list.
+ * Empty when nothing wraps the region.
+ */
+std::vector<WrapSlot> planWrapSlots(MEcs& ecs, ComposeContext& cx, const PlaceCtx& ctx,
+									TextMeasure* measure, const ecs::CLayoutParagraphStyle& vis,
+									float sizeLocal, float leadLocal, entt::entity defaultFont,
+									float startY, bool firstLine, float minSpan);
 void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* measure,
 				 const std::vector<ecs::StoryRun>& runsIn, const std::string& prefix,
 				 ecs::CLayoutParagraphStyle vis, float sizeLocal, float leadLocal,
@@ -269,10 +301,11 @@ void emitWrapped(MEcs& ecs, ComposeContext& cx, PlaceCtx& ctx, TextMeasure* meas
 int countWrappedLines(MEcs& ecs, ComposeContext& cx, TextMeasure* measure, float contentW,
 					  const std::vector<ecs::StoryRun>& runsIn, const std::string& prefix,
 					  const ecs::CLayoutParagraphStyle& vis, float sizeLocal, float indentLocal,
-					  entt::entity defaultFont);
+					  entt::entity defaultFont, const std::vector<WrapSlot>* slots = nullptr);
 float estimateParagraphHeight(MEcs& ecs, ComposeContext& cx, TextMeasure* measure, float contentW,
 							  const std::string& unit, const ecs::CStoryParagraph& para,
-							  entt::entity block, entt::entity defaultFont, int listIndexHint);
+							  entt::entity block, entt::entity defaultFont, int listIndexHint,
+							  const PlaceCtx* at = nullptr, float startY = 0.f);
 float estimateSectionHeight(MEcs& ecs, ComposeContext& cx, TextMeasure* measure,
 							const PlaceCtx& ctx, const std::string& unit,
 							const std::vector<entt::entity>& blocks, size_t start,
@@ -286,6 +319,8 @@ ecs::CLayoutGrid* documentGrid(MEcs& ecs);
 float baselineIncrementPage(const ecs::CLayoutGrid& grid, const std::string& unit);
 void ensureDefaultGrid(MEcs& ecs);
 void snapCursorToBaseline(PlaceCtx& ctx, const ecs::CLayoutParagraphStyle& vis);
+/// Where `snapCursorToBaseline` would put a baseline now at @p y.
+float snappedBaselineY(const PlaceCtx& ctx, float y, const ecs::CLayoutParagraphStyle& vis);
 entt::entity placeText(MEcs& ecs, ComposeContext& cx, entt::entity page, float x, float y,
 					   const std::string& text, const ecs::CLayoutParagraphStyle& style,
 					   float fontSizePage, entt::entity defaultFont, TextMeasure* measure,
