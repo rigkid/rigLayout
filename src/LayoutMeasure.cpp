@@ -68,7 +68,7 @@ std::string resolveFontFilePath(const std::string& path, const std::string& pack
 			return underData.string();
 		}
 	}
-	const fs::path fonts(AppPaths::getFontsDir());
+	const fs::path fonts(appPaths::getFontsDir());
 	const fs::path underFonts = fonts / given;
 	if (fs::exists(underFonts)) {
 		return underFonts.string();

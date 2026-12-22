@@ -25,7 +25,7 @@ class MEcs;
 namespace layout {
 
 /**
- * @brief Resolve a font path or filename against packet root and AppPaths fonts.
+ * @brief Resolve a font path or filename against packet root and appPaths fonts.
  * @details Absolute / already-existing paths pass through. Tries
  * `packetRoot/<path>`, then the host fonts directory (with optional `.ttf`).
  */

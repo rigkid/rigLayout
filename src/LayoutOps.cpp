@@ -879,7 +879,7 @@ bool pageIsVersoLeaf(MEcs& ecs, entt::entity page) {
 }
 
 void applySpreadBoardLayout(MEcs& ecs) {
-	auto& s = rig::pages_detail::board(ecs);
+	auto& s = rigkit::project::detail::board(ecs);
 	if (!s.ecs) {
 		s.ecs = &ecs;
 	}
@@ -904,14 +904,14 @@ void applySpreadBoardLayout(MEcs& ecs) {
 			xf.position.y = y;
 			x += page.width;
 		}
-		y += rowH + rig::pages_detail::kPageGap;
+		y += rowH + rigkit::project::detail::kPageGap;
 	}
 	s.stackY = y;
 }
 
 namespace {
 
-void spreadBoardLayoutHook(rig::pages_detail::Runtime& s) {
+void spreadBoardLayoutHook(rigkit::project::detail::Runtime& s) {
 	if (s.ecs) {
 		applySpreadBoardLayout(*s.ecs);
 	}
@@ -921,7 +921,7 @@ void spreadBoardLayoutHook(rig::pages_detail::Runtime& s) {
 
 struct SpreadBoardLayoutRegistrar {
 	SpreadBoardLayoutRegistrar() {
-		rig::pages_detail::spreadBoardLayoutFn() = &spreadBoardLayoutHook;
+		rigkit::project::detail::spreadBoardLayoutFn() = &spreadBoardLayoutHook;
 	}
 };
 static SpreadBoardLayoutRegistrar g_spreadBoardLayoutRegistrar;

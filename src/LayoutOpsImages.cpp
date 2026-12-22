@@ -300,7 +300,7 @@ void imageFrameSize(const ecs::CPage& page, const std::string& path, float& w, f
 	w = std::max(page.width - page.marginLeft - page.marginRight, defaultW);
 	int pw = 0;
 	int ph = 0;
-	if (rig::image::size(path, pw, ph) && pw > 0 && ph > 0) {
+	if (rigkit::image::size(path, pw, ph) && pw > 0 && ph > 0) {
 		h = w * (static_cast<float>(ph) / static_cast<float>(pw));
 		const float maxH = std::max(page.height - page.marginTop - page.marginBottom, h);
 		if (h > maxH) {
@@ -749,7 +749,7 @@ bool linkedImagePixels(MEcs& ecs, entt::entity e, const std::string& refPath, in
 	}
 	LinkedImageSize measured;
 	measured.path = resolved;
-	rig::image::size(resolved, measured.w, measured.h);
+	rigkit::image::size(resolved, measured.w, measured.h);
 	if (ecs.hasComponent<LinkedImageSize>(e)) {
 		ecs.getComponent<LinkedImageSize>(e) = measured;
 	} else {
