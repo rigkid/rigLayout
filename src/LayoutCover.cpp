@@ -193,7 +193,8 @@ void placeSnapGuide(MEcs& ecs, entt::entity page, entt::entity layer, float posi
 	assignDocumentLayer(ecs, e, layer);
 }
 
-/// Conventional barcode keep-out on the Back panel (POD paperback).
+/// Size of the placed ISBN barcode block on the Back panel (POD paperback). Used only by
+/// `placeIsbnBarcode`; a new cover draws no barcode area until the user places one.
 /// Size is a host convention (2×1.2 in), not a printer template claim — 7.3 presets
 /// will replace these with verified numbers when those land.
 void barcodeKeepOutInPageUnit(CoverUnit unit, float& w, float& h) {
@@ -292,7 +293,6 @@ void decorateFlatGuides(MEcs& ecs, entt::entity page, entt::entity guides,
 	const glm::vec4 mute{0.32f, 0.32f, 0.36f, 1.f};
 	const glm::vec4 panelSnap{0.35f, 0.55f, 0.95f, 1.f};
 	const glm::vec4 safeSnap{0.20f, 0.70f, 0.45f, 1.f};
-	const glm::vec4 barcodeSnap{0.85f, 0.45f, 0.20f, 1.f};
 
 	for (const auto& panel : resolved.panels) {
 		if (panel.x > kEps) {
@@ -365,32 +365,6 @@ void decorateFlatGuides(MEcs& ecs, entt::entity page, entt::entity guides,
 		placeLine(ecs, page, guides, resolved.sheetWidth - s, s, resolved.sheetWidth - s,
 				  resolved.sheetHeight - s, stroke * 0.75f);
 	}
-
-	// Barcode keep-out on Back (bottom, away from spine).
-	for (const auto& panel : resolved.panels) {
-		if (panel.label != "Back") {
-			continue;
-		}
-		float bw = 0.f;
-		float bh = 0.f;
-		barcodeKeepOutInPageUnit(resolved.unit, bw, bh);
-		bw = std::min(bw, std::max(0.f, panel.width - resolved.safety * 2.f));
-		bh = std::min(bh, std::max(0.f, resolved.sheetHeight - resolved.safety * 2.f));
-		const float x0 = panel.x + resolved.safety;
-		const float x1 = x0 + bw;
-		const float y1 = resolved.sheetHeight - resolved.safety;
-		const float y0 = y1 - bh;
-		placeLine(ecs, page, guides, x0, y0, x1, y0, stroke);
-		placeLine(ecs, page, guides, x0, y1, x1, y1, stroke);
-		placeLine(ecs, page, guides, x0, y0, x0, y1, stroke);
-		placeLine(ecs, page, guides, x1, y0, x1, y1, stroke);
-		placeSnapGuide(ecs, page, guides, x0, true, barcodeSnap);
-		placeSnapGuide(ecs, page, guides, x1, true, barcodeSnap);
-		placeSnapGuide(ecs, page, guides, y0, false, barcodeSnap);
-		placeSnapGuide(ecs, page, guides, y1, false, barcodeSnap);
-		placeText(ecs, page, guides, x0 + dimSize, y0 + dimSize, "Barcode", dimSize, mute, font);
-		break;
-	}
 }
 
 void decorateSpreadGuides(MEcs& ecs, const CoverResolved& resolved, entt::entity font) {
@@ -398,11 +372,6 @@ void decorateSpreadGuides(MEcs& ecs, const CoverResolved& resolved, entt::entity
 	auto guides = createDocumentLayer(ecs, "Cover Guides", 0, 0.55f, 0.45f, 0.70f);
 	tagEntity(ecs, guides, "guide");
 	const glm::vec4 safeSnap{0.20f, 0.70f, 0.45f, 1.f};
-	const glm::vec4 barcodeSnap{0.85f, 0.45f, 0.20f, 1.f};
-	const float pt = (resolved.unit == CoverUnit::Mm)	? (25.4f / 72.f)
-					 : (resolved.unit == CoverUnit::Pt) ? 1.f
-														: (1.f / 72.f);
-	const float stroke = std::max(0.25f * pt, resolved.pageWidth * 0.001f);
 
 	auto pages = documentPagesSorted(ecs);
 	for (auto page : pages) {
@@ -417,26 +386,6 @@ void decorateSpreadGuides(MEcs& ecs, const CoverResolved& resolved, entt::entity
 			placeSnapGuide(ecs, page, guides, s, false, safeSnap);
 			placeSnapGuide(ecs, page, guides, sheet.height - s, false, safeSnap);
 		}
-		if (sheet.name != "Back") {
-			continue;
-		}
-		float bw = 0.f;
-		float bh = 0.f;
-		barcodeKeepOutInPageUnit(resolved.unit, bw, bh);
-		bw = std::min(bw, std::max(0.f, sheet.width - resolved.safety * 2.f));
-		bh = std::min(bh, std::max(0.f, sheet.height - resolved.safety * 2.f));
-		const float x0 = resolved.safety;
-		const float x1 = x0 + bw;
-		const float y1 = sheet.height - resolved.safety;
-		const float y0 = y1 - bh;
-		placeLine(ecs, page, guides, x0, y0, x1, y0, stroke);
-		placeLine(ecs, page, guides, x0, y1, x1, y1, stroke);
-		placeLine(ecs, page, guides, x0, y0, x0, y1, stroke);
-		placeLine(ecs, page, guides, x1, y0, x1, y1, stroke);
-		placeSnapGuide(ecs, page, guides, x0, true, barcodeSnap);
-		placeSnapGuide(ecs, page, guides, x1, true, barcodeSnap);
-		placeSnapGuide(ecs, page, guides, y0, false, barcodeSnap);
-		placeSnapGuide(ecs, page, guides, y1, false, barcodeSnap);
 	}
 }
 

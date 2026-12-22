@@ -30,6 +30,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace rigkit {
 namespace layout {
@@ -70,8 +72,7 @@ void collectSnapTargets(MEcs& ecs, entt::entity page, std::vector<float>& xs,
 		ys.push_back(metrics.bleed.bottom());
 	}
 	for (int i = 0; i <= metrics.cols; ++i) {
-		const float x =
-			(i < metrics.cols) ? colX(metrics, i) : metrics.margin.right();
+		const float x = (i < metrics.cols) ? colX(metrics, i) : metrics.margin.right();
 		xs.push_back(x);
 		if (i < metrics.cols && metrics.colGutter > 1e-4f && i + 1 < metrics.cols) {
 			xs.push_back(colX(metrics, i) + metrics.colWidth);
@@ -79,8 +80,7 @@ void collectSnapTargets(MEcs& ecs, entt::entity page, std::vector<float>& xs,
 	}
 	if (metrics.rows > 1) {
 		for (int i = 0; i <= metrics.rows; ++i) {
-			const float y =
-				(i < metrics.rows) ? rowY(metrics, i) : metrics.margin.bottom();
+			const float y = (i < metrics.rows) ? rowY(metrics, i) : metrics.margin.bottom();
 			ys.push_back(y);
 			if (i < metrics.rows && metrics.rowGutter > 1e-4f && i + 1 < metrics.rows) {
 				ys.push_back(rowY(metrics, i) + metrics.rowHeight);
@@ -88,8 +88,8 @@ void collectSnapTargets(MEcs& ecs, entt::entity page, std::vector<float>& xs,
 		}
 	}
 	if (metrics.baselineEnabled && metrics.baselineStep > 0.f) {
-		for (float y = metrics.baselineStart;
-			 y < metrics.margin.bottom() + 1e-4f; y += metrics.baselineStep) {
+		for (float y = metrics.baselineStart; y < metrics.margin.bottom() + 1e-4f;
+			 y += metrics.baselineStep) {
 			ys.push_back(y);
 		}
 	}
@@ -115,6 +115,123 @@ float snapScalar(float v, const std::vector<float>& targets, float radius) {
 			bestD = d;
 			best = t;
 		}
+	}
+	return best;
+}
+
+namespace {
+
+void collectSmartAxisTargets(MEcs& ecs, entt::entity page, entt::entity exclude,
+							 std::vector<float>& xs, std::vector<float>& ys) {
+	xs.clear();
+	ys.clear();
+	if (page == entt::null || !ecs.hasComponent<ecs::CPage>(page)) {
+		return;
+	}
+	const auto metrics = computePageGrid(ecs, page);
+	xs.push_back(metrics.trim.centerX());
+	ys.push_back(metrics.trim.centerY());
+	xs.push_back(metrics.margin.centerX());
+	ys.push_back(metrics.margin.centerY());
+
+	for (auto e : pageLayerStack(ecs, page, false)) {
+		if (e == exclude || e == page) {
+			continue;
+		}
+		if (!layerVisible(ecs, e) || layerLocked(ecs, e)) {
+			continue;
+		}
+		if (documentLayerHasAnyTag(ecs, e, {"guide", "proof"})) {
+			continue;
+		}
+		if (ecs.hasComponent<ecs::CGuide>(e) || ecs.hasComponent<ecs::CLine>(e)) {
+			continue;
+		}
+		float bx = 0.f, by = 0.f, bw = 0.f, bh = 0.f;
+		if (!framePageBounds(ecs, e, bx, by, bw, bh) || bw < 1e-4f || bh < 1e-4f) {
+			continue;
+		}
+		xs.push_back(bx);
+		xs.push_back(bx + bw * 0.5f);
+		xs.push_back(bx + bw);
+		ys.push_back(by);
+		ys.push_back(by + bh * 0.5f);
+		ys.push_back(by + bh);
+	}
+}
+
+struct AxisSnap {
+	float delta = 0.f;
+	float linePos = 0.f;
+	bool hit = false;
+};
+
+AxisSnap bestAxisSnap(const float candidates[3], const std::vector<float>& targets, float radius) {
+	AxisSnap best;
+	float bestD = radius;
+	for (int i = 0; i < 3; ++i) {
+		const float c = candidates[i];
+		for (float t : targets) {
+			const float d = std::abs(c - t);
+			if (d < bestD) {
+				bestD = d;
+				best.delta = t - c;
+				best.linePos = t;
+				best.hit = true;
+			}
+		}
+	}
+	return best;
+}
+
+} // namespace
+
+SmartSnapResult smartSnapRect(MEcs& ecs, entt::entity page, float x, float y, float w, float h,
+							  float radius, entt::entity exclude) {
+	SmartSnapResult out;
+	if (w < 1e-4f || h < 1e-4f || radius <= 0.f) {
+		return out;
+	}
+	std::vector<float> xs, ys;
+	collectSmartAxisTargets(ecs, page, exclude, xs, ys);
+	const float xcands[3] = {x, x + w * 0.5f, x + w};
+	const float ycands[3] = {y, y + h * 0.5f, y + h};
+	const AxisSnap sx = bestAxisSnap(xcands, xs, radius);
+	const AxisSnap sy = bestAxisSnap(ycands, ys, radius);
+	if (sx.hit) {
+		out.dx = sx.delta;
+		out.lines.push_back({true, sx.linePos});
+	}
+	if (sy.hit) {
+		out.dy = sy.delta;
+		out.lines.push_back({false, sy.linePos});
+	}
+	return out;
+}
+
+float smartSnapScalar(MEcs& ecs, entt::entity page, float v, bool vertical, float radius,
+					  entt::entity exclude, std::vector<SmartGuideLine>* lines) {
+	if (radius <= 0.f) {
+		return v;
+	}
+	std::vector<float> xs, ys;
+	collectSmartAxisTargets(ecs, page, exclude, xs, ys);
+	const auto& targets = vertical ? xs : ys;
+	float best = v;
+	float bestD = radius;
+	float linePos = v;
+	bool hit = false;
+	for (float t : targets) {
+		const float d = std::abs(v - t);
+		if (d < bestD) {
+			bestD = d;
+			best = t;
+			linePos = t;
+			hit = true;
+		}
+	}
+	if (hit && lines) {
+		lines->push_back({vertical, linePos});
 	}
 	return best;
 }
@@ -152,9 +269,7 @@ entt::entity firstStoryFlow(MEcs& ecs) {
 	return entt::null;
 }
 
-namespace {
-
-entt::entity chainForFrame(MEcs& ecs, entt::entity frame) {
+entt::entity frameChainOf(MEcs& ecs, entt::entity frame) {
 	if (frame == entt::null) {
 		return entt::null;
 	}
@@ -165,6 +280,12 @@ entt::entity chainForFrame(MEcs& ecs, entt::entity frame) {
 		}
 	}
 	return entt::null;
+}
+
+namespace {
+
+entt::entity chainForFrame(MEcs& ecs, entt::entity frame) {
+	return frameChainOf(ecs, frame);
 }
 
 entt::entity storyForFrame(MEcs& ecs, entt::entity frame) {
@@ -252,6 +373,142 @@ bool frameChainOverset(MEcs& ecs, entt::entity frame) {
 		return false;
 	}
 	return ecs.getComponent<ecs::CTextFrame>(frame).overset;
+}
+
+entt::entity prevFrameOnChain(MEcs& ecs, entt::entity frame) {
+	const auto chain = frameChainOf(ecs, frame);
+	if (chain == entt::null) {
+		return entt::null;
+	}
+	const auto& frames = ecs.getComponent<ecs::CLayoutFrameChain>(chain).frames;
+	for (size_t i = 1; i < frames.size(); ++i) {
+		if (frames[i] == frame) {
+			return frames[i - 1];
+		}
+	}
+	return entt::null;
+}
+
+entt::entity nextFrameOnChain(MEcs& ecs, entt::entity frame) {
+	const auto chain = frameChainOf(ecs, frame);
+	if (chain == entt::null) {
+		return entt::null;
+	}
+	const auto& frames = ecs.getComponent<ecs::CLayoutFrameChain>(chain).frames;
+	for (size_t i = 0; i + 1 < frames.size(); ++i) {
+		if (frames[i] == frame) {
+			return frames[i + 1];
+		}
+	}
+	return entt::null;
+}
+
+void insertFrameBeforeOnChain(MEcs& ecs, entt::entity before, entt::entity frame) {
+	if (before == entt::null || frame == entt::null || before == frame) {
+		return;
+	}
+	ensureFrameOnChain(ecs, before);
+	entt::entity chain = chainForFrame(ecs, before);
+	if (chain == entt::null) {
+		return;
+	}
+	unlinkFrameFromChains(ecs, frame);
+	auto& frames = ecs.getComponent<ecs::CLayoutFrameChain>(chain).frames;
+	ecs.getComponent<ecs::CLayoutFrameChain>(chain).fixed = true;
+	auto it = std::find(frames.begin(), frames.end(), before);
+	if (it == frames.end()) {
+		frames.insert(frames.begin(), frame);
+		frames.push_back(before);
+		return;
+	}
+	frames.insert(it, frame);
+}
+
+entt::entity breakFrameChainAfter(MEcs& ecs, entt::entity frame) {
+	const auto chain = chainForFrame(ecs, frame);
+	if (chain == entt::null) {
+		return entt::null;
+	}
+	auto& src = ecs.getComponent<ecs::CLayoutFrameChain>(chain);
+	auto it = std::find(src.frames.begin(), src.frames.end(), frame);
+	if (it == src.frames.end() || it + 1 == src.frames.end()) {
+		return entt::null;
+	}
+	std::vector<entt::entity> tail(it + 1, src.frames.end());
+	src.frames.erase(it + 1, src.frames.end());
+
+	std::unordered_set<entt::entity> tailSet(tail.begin(), tail.end());
+	std::unordered_map<entt::entity, entt::entity> firstFrame;
+	const auto& headFrames = src.frames;
+	for (auto f : headFrames) {
+		for (auto ink : collectTextFrameInk(ecs, f)) {
+			if (!ecs.hasComponent<CLayoutBake>(ink)) {
+				continue;
+			}
+			const auto block = ecs.getComponent<CLayoutBake>(ink).storyBlock;
+			if (block != entt::null && firstFrame.find(block) == firstFrame.end()) {
+				firstFrame.emplace(block, f);
+			}
+		}
+	}
+	for (auto f : tail) {
+		for (auto ink : collectTextFrameInk(ecs, f)) {
+			if (!ecs.hasComponent<CLayoutBake>(ink)) {
+				continue;
+			}
+			const auto block = ecs.getComponent<CLayoutBake>(ink).storyBlock;
+			if (block != entt::null && firstFrame.find(block) == firstFrame.end()) {
+				firstFrame.emplace(block, f);
+			}
+		}
+	}
+
+	entt::entity newStory = entt::null;
+	if (src.story != entt::null && ecs.registry().valid(src.story) &&
+		ecs.hasComponent<ecs::CStoryFlow>(src.story)) {
+		auto& orig = ecs.getComponent<ecs::CStoryFlow>(src.story);
+		std::vector<entt::entity> headBlocks;
+		std::vector<entt::entity> tailBlocks;
+		headBlocks.reserve(orig.blocks.size());
+		for (auto block : orig.blocks) {
+			auto found = firstFrame.find(block);
+			if (found != firstFrame.end() && tailSet.count(found->second) != 0) {
+				tailBlocks.push_back(block);
+			} else {
+				headBlocks.push_back(block);
+			}
+		}
+		orig.blocks = std::move(headBlocks);
+		ecs::CStoryFlow next;
+		next.name = orig.name;
+		next.blocks = std::move(tailBlocks);
+		newStory = ecs.createEntity("frame-story");
+		ecs.addComponent(newStory, std::move(next));
+		const auto tailPage = tail.empty() ? entt::null : pageOf(ecs, tail.front());
+		if (tailPage != entt::null) {
+			ecs.addComponent(newStory, ecs::CRelationship{tailPage});
+		} else if (ecs.hasComponent<ecs::CRelationship>(src.story)) {
+			ecs.addComponent(newStory, ecs.getComponent<ecs::CRelationship>(src.story));
+		}
+		for (auto book : ecs.view<ecs::CStoryBook>()) {
+			auto& flows = ecs.getComponent<ecs::CStoryBook>(book).flows;
+			auto bit = std::find(flows.begin(), flows.end(), src.story);
+			if (bit != flows.end()) {
+				flows.insert(bit + 1, newStory);
+			}
+		}
+	}
+
+	ecs::CLayoutFrameChain nextChain;
+	nextChain.story = newStory != entt::null ? newStory : src.story;
+	nextChain.frames = std::move(tail);
+	nextChain.master = src.master;
+	nextChain.fixed = true;
+	nextChain.overset = false;
+	const auto created = ecs.createEntity("frame-chain");
+	ecs.addComponent(created, std::move(nextChain));
+	src.fixed = true;
+	return created;
 }
 
 entt::entity placeThreadedFrameOnPage(MEcs& ecs, entt::entity from, entt::entity page,

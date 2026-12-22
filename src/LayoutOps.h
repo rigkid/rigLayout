@@ -34,14 +34,66 @@ void collectSnapTargets(MEcs& ecs, entt::entity page, std::vector<float>& xs,
 						std::vector<float>& ys);
 float snapScalar(float v, const std::vector<float>& targets, float radius);
 
+/** @brief One ephemeral smart-guide line in page units (trim-local). */
+struct SmartGuideLine {
+	bool vertical = true;
+	float pos = 0.f;
+};
+
+/** @brief Result of bounds-based smart snap for a proposed rect. */
+struct SmartSnapResult {
+	float dx = 0.f; ///< Add to proposed x (or move delta) so an edge/center hits.
+	float dy = 0.f;
+	std::vector<SmartGuideLine> lines;
+};
+
+/**
+ * @brief Snap a proposed axis-aligned rect to page/margin centers and other items.
+ * @details Targets: trim center, margin-box center, and L/C/R + T/C/B of other
+ * page items (skips @p exclude, hidden/locked, guide/proof-tagged layers).
+ * Returns translation corrections and the guide lines that fired.
+ */
+SmartSnapResult smartSnapRect(MEcs& ecs, entt::entity page, float x, float y, float w, float h,
+							  float radius, entt::entity exclude);
+
+/**
+ * @brief Snap a single edge/center coordinate against smart-guide targets.
+ * @param vertical True when @p v is an X (vertical guide); false for Y.
+ * @param[out] lines Appended when a snap fires (at most one).
+ */
+float smartSnapScalar(MEcs& ecs, entt::entity page, float v, bool vertical, float radius,
+					  entt::entity exclude, std::vector<SmartGuideLine>* lines = nullptr);
+
 entt::entity createTextFrame(MEcs& ecs, entt::entity page, float x, float y, float w, float h,
 							 float fontSize, entt::entity documentLayer);
 void ensureFrameOnChain(MEcs& ecs, entt::entity frame);
+/**
+ * @brief Chain entity that lists @p frame, or `entt::null`.
+ * @details Previous/next frames are this chain's `frames` array, not fields on the frame.
+ */
+entt::entity frameChainOf(MEcs& ecs, entt::entity frame);
+/** @brief Frame before @p frame on its chain, or `entt::null`. */
+entt::entity prevFrameOnChain(MEcs& ecs, entt::entity frame);
+/** @brief Frame after @p frame on its chain, or `entt::null`. */
+entt::entity nextFrameOnChain(MEcs& ecs, entt::entity frame);
 /**
  * @brief Insert @p to immediately after @p from on @p from's story chain (creates the chain).
  * @details Marks the chain fixed so compose will not invent pages for overflow.
  */
 void linkFramesOnChain(MEcs& ecs, entt::entity from, entt::entity to);
+/**
+ * @brief Insert @p frame immediately before @p before on @p before's story chain.
+ * @details Unlinks @p frame from every chain first. Marks the chain fixed.
+ */
+void insertFrameBeforeOnChain(MEcs& ecs, entt::entity before, entt::entity frame);
+/**
+ * @brief Unthread after @p frame: later frames leave onto a new chain and story.
+ * @details Blocks whose first composed ink is on a tail frame move to the new
+ * story. A paragraph that started on a head frame stays on the original story;
+ * leftover continuation may overset. Does not recompose.
+ * @return The new chain, or `entt::null` when @p frame has no following frame.
+ */
+entt::entity breakFrameChainAfter(MEcs& ecs, entt::entity frame);
 
 /**
  * @brief Margin-box text frame on @p page, linked after @p from on its story chain.
