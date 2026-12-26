@@ -71,7 +71,7 @@ void attachLayer(MEcs& ecs, ComposeContext& cx, entt::entity e, entt::entity pag
 		layer.order = cx.bakeOrder >= 0 ? cx.bakeOrder : nextLayerOrder(ecs, page);
 		ecs.addComponent(e, layer);
 	}
-	assignDocumentLayer(ecs, e, cx.bakeLayer != entt::null ? cx.bakeLayer : defaultTextLayer(ecs));
+	assignDocumentLayer(ecs, e, cx.bakeLayer != entt::null ? cx.bakeLayer : defaultUserLayer(ecs));
 }
 
 ecs::CLayoutGrid* documentGrid(MEcs& ecs) {
@@ -218,7 +218,7 @@ bool PlaceCtx::applyFrame(entt::entity f) {
 	// later page item can sit in front of the story the way InDesign does.
 	cx->bakeLayer = itemDocumentLayer(*ecs, f);
 	if (cx->bakeLayer == entt::null) {
-		cx->bakeLayer = defaultTextLayer(*ecs);
+		cx->bakeLayer = defaultUserLayer(*ecs);
 	}
 	cx->bakeOrder =
 		ecs->hasComponent<ecs::CLayer>(f) ? ecs->getComponent<ecs::CLayer>(f).order : -1;

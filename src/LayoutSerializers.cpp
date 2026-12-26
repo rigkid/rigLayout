@@ -452,6 +452,10 @@ bool serializeDocumentLayer(entt::registry& reg, entt::entity e, ordered_json& j
 	j["locked"] = l.locked;
 	j["order"] = l.order;
 	j["rgba"] = ordered_json::array({l.colorR, l.colorG, l.colorB, l.colorA});
+	writeIfChanged(j, "printable", l.printable, true);
+	writeIfChanged(j, "showGuides", l.showGuides, true);
+	writeIfChanged(j, "lockGuides", l.lockGuides, false);
+	writeIfChanged(j, "suppressWrapWhenHidden", l.suppressWrapWhenHidden, true);
 	return true;
 }
 
@@ -464,6 +468,10 @@ bool deserializeDocumentLayer(entt::registry& reg, entt::entity e, const ordered
 	l.visible = j.value("visible", l.visible);
 	l.locked = j.value("locked", l.locked);
 	l.order = j.value("order", l.order);
+	l.printable = j.value("printable", l.printable);
+	l.showGuides = j.value("showGuides", l.showGuides);
+	l.lockGuides = j.value("lockGuides", l.lockGuides);
+	l.suppressWrapWhenHidden = j.value("suppressWrapWhenHidden", l.suppressWrapWhenHidden);
 	if (j.contains("rgba") && j["rgba"].is_array() && j["rgba"].size() >= 3) {
 		l.colorR = j["rgba"][0].get<float>();
 		l.colorG = j["rgba"][1].get<float>();
@@ -939,6 +947,18 @@ bool serializeCoverDocument(entt::registry& reg, entt::entity e, ordered_json& j
 	j["flap"] = c.flap;
 	j["fold"] = c.fold;
 	j["safety"] = c.safety;
+	j["slug"] = c.slug;
+	auto writeMargins = [&](const char* key, const ecs::CoverMarginBox& m) {
+		j[key] = {{"top", m.top},
+				  {"outside", m.outside},
+				  {"bottom", m.bottom},
+				  {"inside", m.inside}};
+	};
+	writeMargins("marginCover", c.marginCover);
+	writeMargins("marginSpine", c.marginSpine);
+	writeMargins("marginFlap", c.marginFlap);
+	writeMargins("marginBind", c.marginBind);
+	j["marginsAuthored"] = c.marginsAuthored;
 	j["hingeMode"] = c.hingeMode;
 	j["wrapMode"] = c.wrapMode;
 	j["bindMode"] = c.bindMode;
@@ -963,6 +983,30 @@ bool deserializeCoverDocument(entt::registry& reg, entt::entity e, const ordered
 	c.flap = j.value("flap", 0.f);
 	c.fold = j.value("fold", 0.f);
 	c.safety = j.value("safety", 0.f);
+	c.slug = j.value("slug", 0.f);
+	auto readMargins = [&](const char* key, ecs::CoverMarginBox& m) {
+		if (!j.contains(key) || !j[key].is_object()) {
+			return false;
+		}
+		const auto& o = j[key];
+		m.top = o.value("top", m.top);
+		m.outside = o.value("outside", m.outside);
+		m.bottom = o.value("bottom", m.bottom);
+		m.inside = o.value("inside", m.inside);
+		return true;
+	};
+	const bool haveCover = readMargins("marginCover", c.marginCover);
+	readMargins("marginSpine", c.marginSpine);
+	readMargins("marginFlap", c.marginFlap);
+	readMargins("marginBind", c.marginBind);
+	c.marginsAuthored = j.value("marginsAuthored", haveCover);
+	if (!c.marginsAuthored) {
+		const float m = std::max(0.f, c.safety);
+		c.marginCover = {m, m, m, m};
+		c.marginFlap = {m, m, m, m};
+		c.marginBind = {m, m, m, m};
+		c.marginSpine = {m, 0.f, m, 0.f};
+	}
 	c.hingeMode = j.value("hingeMode", 0);
 	c.wrapMode = j.value("wrapMode", 0);
 	c.bindMode = j.value("bindMode", 0);

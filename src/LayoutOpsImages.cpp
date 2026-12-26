@@ -637,14 +637,7 @@ void ensureGutterKeepOutGuides(MEcs& ecs, float keepOutInches) {
 	if (!facingOn) {
 		return;
 	}
-	auto guideLayer = findDocumentLayerByName(ecs, "Guides");
-	if (guideLayer == entt::null) {
-		guideLayer =
-			createDocumentLayer(ecs, "Guides", nextDocumentLayerOrder(ecs), 0.45f, 0.70f, 0.55f);
-		tagEntity(ecs, guideLayer, "guide");
-	} else if (!entityHasTag(ecs, guideLayer, "guide")) {
-		tagEntity(ecs, guideLayer, "guide");
-	}
+	auto guideLayer = ensureGuidesLayer(ecs);
 
 	for (const auto& run : documentSpreads(ecs)) {
 		if (run.size() < 2) {

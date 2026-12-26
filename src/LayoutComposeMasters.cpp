@@ -489,7 +489,7 @@ int instantiateMasters(MEcs& ecs, TextMeasure* measure) {
 				// chrome text frame - the frame and its paragraph styles
 				// own placement, no synthesized geometry involved.
 				if (ecs.hasComponent<ecs::CRectangle>(child)) {
-					cx.bakeLayer = defaultMasterLayer(ecs);
+					cx.bakeLayer = defaultUserLayer(ecs);
 					cx.bakeOrder = -1;
 					stamped += stampChromeFlow(ecs, cx, measure, child, page, sheet, folio, printed,
 											   pages, title, section, chromeFont);
@@ -569,7 +569,7 @@ int instantiateMasters(MEcs& ecs, TextMeasure* measure) {
 				ecs.getComponent<ecs::CLayerRef>(child).layer != entt::null) {
 				cx.bakeLayer = ecs.getComponent<ecs::CLayerRef>(child).layer;
 			} else {
-				cx.bakeLayer = defaultMasterLayer(ecs);
+				cx.bakeLayer = defaultUserLayer(ecs);
 			}
 			cx.bakeOrder = -1;
 			detail::attachLayer(ecs, cx, stamp, page);

@@ -331,6 +331,12 @@ entt::entity duplicateDocumentPage(MEcs& ecs, int srcIndex, int destIndex);
 entt::entity duplicatePageItem(MEcs& ecs, entt::entity src);
 
 /**
+ * @brief Duplicate @p src and every authored item on it, stacked above @p src.
+ * @return The new layer, or entt::null.
+ */
+entt::entity duplicateDocumentLayer(MEcs& ecs, entt::entity src);
+
+/**
  * @brief Move one document page from @p fromIndex to @p toIndex (0-based).
  */
 void moveDocumentPage(MEcs& ecs, int fromIndex, int toIndex);

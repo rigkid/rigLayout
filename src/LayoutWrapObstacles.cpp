@@ -12,6 +12,7 @@
 #include "CRectangle.h"
 #include "CRelationship.h"
 #include "CTransform.h"
+#include "LayoutLayers.h"
 #include "LayoutOps.h"
 #include "PathFlatten.h"
 
@@ -228,6 +229,13 @@ WrapObstacles WrapObstacles::forFrame(MEcs& ecs, entt::entity frame, const glm::
 		if (wrap.affects == ecs::CLayoutTextWrap::AffectsBelow &&
 			static_cast<int>(i) < frameIndex) {
 			continue; // painted beneath the frame: text above it is not pushed away
+		}
+		const auto layer = itemDocumentLayer(ecs, e);
+		if (layer != entt::null) {
+			const auto& docLayer = ecs.getComponent<ecs::CDocumentLayer>(layer);
+			if (!docLayer.visible && docLayer.suppressWrapWhenHidden) {
+				continue;
+			}
 		}
 		const int spine = spineDirection(ecs, paint.parent);
 		for (const auto& poly : outlinesOf(ecs, e, wrap.shape)) {

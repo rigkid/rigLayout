@@ -8,8 +8,10 @@
 #include "CGuide.h"
 #include "CImageFit.h"
 #include "CLayer.h"
+#include "CLayout.h"
 #include "CLine.h"
 #include "CPath.h"
+#include "CTags.h"
 #include "CProject.h"
 #include "CRectangle.h"
 #include "CRelationship.h"
@@ -1664,6 +1666,67 @@ entt::entity duplicatePageItem(MEcs& ecs, entt::entity src) {
 		layer = ecs.getComponent<ecs::CLayerRef>(dst).layer;
 	}
 	bringPageItemToFront(ecs, dst, parent, layer);
+	return dst;
+}
+
+entt::entity duplicateDocumentLayer(MEcs& ecs, entt::entity src) {
+	if (!isDocumentLayer(ecs, src)) {
+		return entt::null;
+	}
+	const auto& srcLayer = ecs.getComponent<ecs::CDocumentLayer>(src);
+	std::string name = srcLayer.name + " copy";
+	int suffix = 2;
+	while (findDocumentLayerByName(ecs, name) != entt::null) {
+		name = srcLayer.name + " copy " + std::to_string(suffix++);
+	}
+	for (auto e : ecs.view<ecs::CDocumentLayer>()) {
+		auto& layer = ecs.getComponent<ecs::CDocumentLayer>(e);
+		if (layer.order > srcLayer.order) {
+			++layer.order;
+		}
+	}
+	auto dst = ecs.createEntity(name);
+	ecs::CDocumentLayer copy = srcLayer;
+	copy.name = name;
+	copy.order = srcLayer.order + 1;
+	ecs.addComponent(dst, copy);
+	if (ecs.hasComponent<ecs::CTags>(src)) {
+		ecs.addComponent(dst, ecs.getComponent<ecs::CTags>(src));
+	}
+
+	std::vector<entt::entity> items;
+	for (auto item : ecs.view<ecs::CLayerRef>()) {
+		if (ecs.getComponent<ecs::CLayerRef>(item).layer != src) {
+			continue;
+		}
+		if (isBakeOrStamp(ecs, item) || !ecs.hasComponent<ecs::CRelationship>(item)) {
+			continue;
+		}
+		items.push_back(item);
+	}
+	for (auto item : items) {
+		const auto parent = ecs.getComponent<ecs::CRelationship>(item).parent;
+		if (parent == entt::null || !ecs.registry().valid(parent)) {
+			continue;
+		}
+		auto clone = ecs.createEntity(ecs.entityName(item));
+		ecs.addComponent(clone, ecs::CRelationship{parent});
+		copyComp<ecs::CTransform>(ecs, item, clone);
+		copyComp<ecs::CRectangle>(ecs, item, clone);
+		copyComp<ecs::CEllipse>(ecs, item, clone);
+		copyComp<ecs::CLine>(ecs, item, clone);
+		copyComp<ecs::CPath>(ecs, item, clone);
+		copyComp<ecs::CDrawStyle>(ecs, item, clone);
+		copyComp<ecs::CText>(ecs, item, clone);
+		copyComp<ecs::CTextFrame>(ecs, item, clone);
+		copyComp<ecs::CGuide>(ecs, item, clone);
+		copyComp<ecs::CAssetRef>(ecs, item, clone);
+		copyComp<ecs::CImageFit>(ecs, item, clone);
+		copyComp<ecs::CLayer>(ecs, item, clone);
+		copyComp<ecs::CLayoutTextWrap>(ecs, item, clone);
+		copyComp<ecs::CTags>(ecs, item, clone);
+		assignDocumentLayer(ecs, clone, dst);
+	}
 	return dst;
 }
 

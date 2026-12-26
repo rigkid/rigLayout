@@ -57,6 +57,14 @@ enum class BindMode { Flaps = 0, BindingExcl = 1, BindingIncl = 2 };
  */
 enum class CoverBuildMode { Flat = 0, Spread = 1 };
 
+/// CoverBuilder page margins. Inside / outside follow facing Front and Back.
+struct CoverMargins {
+	float top = 10.f;
+	float outside = 10.f;
+	float bottom = 10.f;
+	float inside = 10.f;
+};
+
 struct CoverSpec {
 	std::string name = "Cover";
 	CoverUnit unit = CoverUnit::Mm;
@@ -74,7 +82,13 @@ struct CoverSpec {
 	float flap = 0.f;
 	float fold = 0.f;
 	FoldMode foldMode = FoldMode::AddToFlap;
+	/// Older jobs stored one live-area inset. Build writes @c marginCover onto pages.
 	float safety = 10.f;
+	float slug = 5.f;
+	CoverMargins marginCover;
+	CoverMargins marginSpine{10.f, 0.f, 10.f, 0.f};
+	CoverMargins marginFlap;
+	CoverMargins marginBind;
 	CoverBuildMode buildMode = CoverBuildMode::Spread;
 };
 
@@ -98,6 +112,11 @@ struct CoverResolved {
 	float fold = 0.f;
 	float wrap = 0.f;
 	float safety = 0.f;
+	float slug = 0.f;
+	CoverMargins marginCover;
+	CoverMargins marginSpine{10.f, 0.f, 10.f, 0.f};
+	CoverMargins marginFlap;
+	CoverMargins marginBind;
 	float sheetWidth = 0.f;
 	float sheetHeight = 0.f;
 	std::vector<CoverPanel> panels;
@@ -141,6 +160,10 @@ float convertCoverMeasure(float value, CoverUnit from, CoverUnit to);
 void applyCoverPreset(CoverSpec& spec, int preset);
 /** @brief Re-express every measurement of @p spec in @p to. */
 void convertCoverSpec(CoverSpec& spec, CoverUnit to);
+/** @brief CoverBuilder margin and slug defaults for @p spec.unit. */
+void applyCoverMarginDefaults(CoverSpec& spec);
+/** @brief Copy @c safety onto Front+Back (and flaps / bind) when margins were never authored. */
+void seedCoverMarginsFromSafety(CoverSpec& spec);
 
 /**
  * @brief Table-driven resolveCover goldens (CoverBuilder + Relay presets).
@@ -155,7 +178,7 @@ int coverMasterSideForLabel(const std::string& label);
  * @brief Change the spine of a cover this session built.
  * @return Empty on success, otherwise a reason.
  * @details Spread covers resize the Spine page. A flat sheet shifts art to the
- * right of the spine and redraws the guide layer.
+ * right of the spine and rebuilds cover marks on the Guides layer.
  */
 std::string correctCoverSpine(MEcs& ecs, float newSpine, const std::string& fontPath);
 
@@ -163,9 +186,10 @@ std::string correctCoverSpine(MEcs& ecs, float newSpine, const std::string& font
  * @brief Write trim, spine, bleed, and sheet size into the bottom slug.
  * @param finish Optional finish line (matte, gloss). Empty omits it.
  * @param profile Optional colour-profile name. Empty omits it.
+ * @param customText Optional freeform note appended to the slug line.
  */
 std::string placeCoverSlug(MEcs& ecs, const std::string& finish, const std::string& profile,
-						   const std::string& fontPath);
+						   const std::string& fontPath, const std::string& customText = {});
 
 /**
  * @brief Draw an ISBN-13 (or ISBN-10) EAN barcode on the Back panel.

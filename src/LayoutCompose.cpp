@@ -38,7 +38,7 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 	detail::ensureDefaultGrid(ecs);
 	ensureDocumentLayers(ecs);
 	detail::ComposeContext cx;
-	cx.bakeLayer = defaultTextLayer(ecs);
+	cx.bakeLayer = defaultUserLayer(ecs);
 	const auto defaultFont = ensureFontAsset(ecs, opts.defaultFontPath);
 	cx.boldFont = ensureFontAsset(ecs, opts.boldFontPath);
 	cx.italicFont = ensureFontAsset(ecs, opts.italicFontPath);
@@ -134,7 +134,7 @@ int composeDocument(MEcs& ecs, const ComposeOptions& opts) {
 	ctx.cx = &cx;
 
 	for (const auto& job : jobs) {
-		cx.bakeLayer = defaultTextLayer(ecs);
+		cx.bakeLayer = defaultUserLayer(ecs);
 		cx.bakeOrder = -1;
 		ctx.bind(job.page);
 		ctx.bindChain(job.flow);
